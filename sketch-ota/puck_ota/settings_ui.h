@@ -1,5 +1,5 @@
 // ================= Settings page (v8): Android-style list + sub-screens, Notion-minimal palette =================
-// Included from puck_ota.ino after the helpers it uses (bq_word, fmt_dur, want_check, status_txt, tv, dots).
+// Included from puck_ota.ino after the helpers it uses (g_bat from power.h, fmt_dur, want_check, status_txt, tv, dots).
 #pragma once
 #include <Preferences.h>
 #include "wifi_ui.h"
@@ -63,14 +63,6 @@ static void fmt_gb(char *o, size_t n, uint64_t b) {
   if (b >= 1000000000ULL) snprintf(o, n, "%.1f GB", b / 1e9); else snprintf(o, n, "%.0f MB", b / 1e6);
 }
 
-static void bat_info(int *soc, int *mv, int *ma, bool *present) {
-  uint16_t st = 0, v = 0, s = 0, c = 0; *present = false; *soc = *mv = *ma = 0;
-  if (!bq_word(0x0A, &st) || !bq_word(0x08, &v)) return;
-  *mv = v; if (!(st & (1u << 3)) || v < 2500) return;
-  *present = true; bq_word(0x2C, &s); bq_word(0x0C, &c);
-  *soc = s; *ma = c < 0x8000 ? c : (int)c - 65536;
-}
-
 static void settings_summaries() {   // 1 Hz while the Settings page is visible
   char b[64];
   snprintf(b, sizeof b, "Volume %d", (int)g_spk_volume); ui_set_text(set_sum[SET_SOUND], b);
@@ -80,8 +72,9 @@ static void settings_summaries() {   // 1 Hz while the Settings page is visible
   snprintf(b, sizeof b, "%s %s free", rec.storage[0] ? rec.storage : "-", gb); ui_set_text(set_sum[SET_STORAGE], b);
   if (WiFi.status() == WL_CONNECTED) snprintf(b, sizeof b, "%s", WiFi.SSID().c_str()); else snprintf(b, sizeof b, "Not connected");
   ui_set_text(set_sum[SET_WIFI], b);
-  int soc, mv, ma; bool pr; bat_info(&soc, &mv, &ma, &pr);
-  if (pr) snprintf(b, sizeof b, "%d%%%s", soc, ma > 20 ? ", charging" : ""); else snprintf(b, sizeof b, "No battery (USB power)");
+  if (!g_bat.ok) snprintf(b, sizeof b, "Gauge not responding");
+  else if (!g_bat.present) snprintf(b, sizeof b, "No battery (USB power)");
+  else { char lv[16]; bat_level_text(lv, sizeof lv); snprintf(b, sizeof b, "%s%s", lv, g_bat.charging ? ", charging" : ""); }
   ui_set_text(set_sum[SET_BATTERY], b);
   snprintf(b, sizeof b, "Firmware v%d", FW_VERSION); ui_set_text(set_sum[SET_ABOUT], b);
 }
@@ -172,6 +165,8 @@ static void mic_test_cb(lv_event_t *e) {
   if (!talk_cap_start(mt_buf, MT_SAMPLES)) { lv_label_set_text(sub_hint, "Mic start failed"); return; }
   mt_state = 1; mt_t0 = millis(); lv_label_set_text(sub_hint, "Speak now (3 s)...");
 }
+static void pw_sleep_cb(lv_event_t *e) { pw_request_sleep("Settings > Battery"); }   // handled in loop() by pw_tick()
+static void pw_auto_cb(lv_event_t *e) { pw_cycle_auto(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), pw_auto_text()); }
 static void sub_refresh() {   // 1 Hz live values
   if (!sub) return;
   char b[64];
@@ -184,13 +179,12 @@ static void sub_refresh() {   // 1 Hz live values
   } else if (sub_kind == SET_WIFI) {
     wf_status();
   } else if (sub_kind == SET_BATTERY) {
-    int soc, mv, ma; bool pr; bat_info(&soc, &mv, &ma, &pr);
-    if (pr) {
-      snprintf(b, sizeof b, "%d%%", soc); ui_set_text(sub_val[0], b);
-      snprintf(b, sizeof b, "%.2f V", mv / 1000.f); ui_set_text(sub_val[1], b);
-      snprintf(b, sizeof b, "%+d mA", ma); ui_set_text(sub_val[2], b);
-      ui_set_text(sub_val[3], ma > 20 ? "Charging" : (ma < -20 ? "On battery" : "Full / idle"));
-    } else { ui_set_text(sub_val[0], "None"); ui_set_text(sub_val[1], "-"); ui_set_text(sub_val[2], "-"); ui_set_text(sub_val[3], "USB power"); }
+    if (g_bat.ok && g_bat.present) {
+      bat_level_text(b, sizeof b); ui_set_text(sub_val[0], b);
+      snprintf(b, sizeof b, "%.2f V", g_bat.mv / 1000.f); ui_set_text(sub_val[1], b);
+      snprintf(b, sizeof b, "%+d mA", g_bat.ma); ui_set_text(sub_val[2], b);
+    } else { ui_set_text(sub_val[0], g_bat.ok ? "None" : "--"); ui_set_text(sub_val[1], g_bat.ok ? "-" : "--"); ui_set_text(sub_val[2], "-"); }
+    bat_state_text(b, sizeof b); ui_set_text(sub_val[3], b);
   }
 }
 
@@ -267,6 +261,9 @@ static void sub_open(int kind) {
       break;
     case SET_BATTERY:
       kv_row(0, "Level"); kv_row(1, "Voltage"); kv_row(2, "Current"); kv_row(3, "State");
+      { lv_obj_t *t = ui_btn(sub, 118, 34, "Sleep now", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, -64, 214); lv_obj_add_event_cb(t, pw_sleep_cb, LV_EVENT_CLICKED, NULL); }
+      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 118, 34, pw_auto_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 64, 214); lv_obj_add_event_cb(t, pw_auto_cb, LV_EVENT_CLICKED, l); }
+      sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 230, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 258);
       break;
     case SET_ABOUT:
       kv_row(0, "Firmware"); kv_row(1, "Built"); kv_row(2, "Device");

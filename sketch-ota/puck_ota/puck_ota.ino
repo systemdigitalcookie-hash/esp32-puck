@@ -31,7 +31,7 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // v15: was 8 KB; LVGL event chains + gam
 
 static char status_txt[96] = "v" FW_STR " booting";
 static volatile bool want_check = false;
-static lv_obj_t *tv, *dots[5], *lbl_clock, *lbl_date, *lbl_tsrc;
+static lv_obj_t *tv, *dots[5], *lbl_clock, *lbl_date, *lbl_tsrc, *lbl_bat;
 #define NPAGES 5   // 0 Recorder (+ recordings), 1 Tauke, 2 Clock, 3 Games, 4 Settings
 #define PG_TAUKE 1
 #define PG_GAME 3
@@ -111,6 +111,7 @@ static void rtc_write_epoch(time_t e) {
   Wire.endTransmission(true);
 }
 static const char *time_src = "none";
+#include "power.h"   // v19: real battery level (BQ27220 gauge, 500 mAh profile), deep sleep, auto sleep
 
 static void time_tick() {
   ensure_tz();
@@ -125,23 +126,8 @@ static void time_tick() {
     snprintf(sb, sizeof sb, "Kuala Lumpur");
   } else { strcpy(tb, "--:--"); strcpy(db, ""); strcpy(sb, "Needs Wi-Fi once"); }
   ui_set_text(lbl_clock, tb); ui_set_text(lbl_date, db); ui_set_text(lbl_tsrc, sb);   // v16: no redraw when unchanged
-}
-
-// ================= BQ27220 battery gauge (@0x55) =================
-static bool bq_word(uint8_t cmd, uint16_t *v) {
-  Wire.beginTransmission(0x55); Wire.write(cmd);
-  if (Wire.endTransmission(true)) return false;
-  if (Wire.requestFrom((uint8_t)0x55, (uint8_t)2) != 2) return false;
-  uint8_t lo = Wire.read(), hi = Wire.read(); *v = lo | (hi << 8); return true;
-}
-static void battery_text(char *out, size_t n) {
-  uint16_t st, mv, soc, cur_raw;
-  if (!bq_word(0x0A, &st) || !bq_word(0x08, &mv)) { snprintf(out, n, "Battery: gauge not responding"); return; }
-  if (!(st & (1u << 3)) || mv < 2500) { snprintf(out, n, "Battery: none (USB powered)"); return; }
-  bq_word(0x2C, &soc); bq_word(0x0C, &cur_raw);
-  int cur = cur_raw < 0x8000 ? cur_raw : (int)cur_raw - 65536;
-  const char *m = cur > 20 ? "charging" : (cur < -20 ? "discharging" : "idle/full");
-  snprintf(out, n, "Battery: %u%%  %.2f V\n%s %+d mA", soc, mv / 1000.0f, m, cur);
+  { char bb[32]; bat_icon_text(bb, sizeof bb); ui_set_text(lbl_bat, bb);   // v19
+    lv_obj_set_style_text_color(lbl_bat, lv_color_hex(g_bat.present && !g_bat.charging && g_bat.pct <= 15 ? C_RED : C_GREY), 0); }
 }
 
 #include "settings_ui.h"
@@ -150,6 +136,14 @@ static void battery_text(char *out, size_t n) {
 
 // v18 screen button (BOOT): long press = close whatever is open and go to the Clock page
 static void btn_before_off() { if (tk_state == TK_LISTEN) tk_send(); }   // finger can't lift while dark: send what was said
+// v19 deep sleep hooks (power.h): leave games (Sudoku saves on close) and stop any voice request before everything is shut down
+static void pw_before_sleep() {
+  if (gh_cur >= 0) gh_teardown();
+  if (tk_state == TK_LISTEN) { talk_cap_stop(); tk_go(TK_IDLE); }
+  else if (tk_state == TK_THINK) { tk_cancel = true; tk_go(TK_IDLE); }
+  else if (tk_state == TK_SPEAK) talk_play_stop();
+}
+static bool pw_busy() { return tk_state != TK_IDLE; }
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
@@ -192,6 +186,8 @@ static void build_ui() {
   lv_obj_align(lbl_date, LV_ALIGN_TOP_MID, 0, 186);
   lbl_tsrc = ui_label(t1, &lv_font_montserrat_12, C_GREY, 240, "");
   lv_obj_align(lbl_tsrc, LV_ALIGN_TOP_MID, 0, 212);
+  lbl_bat = ui_label(t1, &lv_font_montserrat_14, C_GREY, 160, "");   // v19: battery indicator
+  lv_obj_align(lbl_bat, LV_ALIGN_TOP_MID, 0, 246);
 
   // ---------- page 3: Games hub ----------
   gh_build(t2);
@@ -210,6 +206,7 @@ static void build_ui() {
 }
 
 void setup() {
+  pw_boot();   // v19: release the pins the last deep sleep held (backlight etc.)
   Serial.begin(115200);
   I2C_Init(); Backlight_Init(); LCD_Init(); Lvgl_Init();
   pinMode(9, OUTPUT); digitalWrite(9, LOW);           // speaker amp off
@@ -219,6 +216,8 @@ void setup() {
   time_t e; if (rtc_read_epoch(&e)) { struct timeval tvv = { e, 0 }; settimeofday(&tvv, NULL); time_src = "from RTC (offline)"; }
   rec_init();
   sb_init();
+  pw_load();
+  bat_gauge_init(); bat_poll(); delay(30); bat_poll();   // v19: set the gauge to 500 mAh once if needed, first readings
   xTaskCreate(net_task, "net", 12288, NULL, 1, NULL);
 }
 
@@ -230,6 +229,7 @@ void loop() {
   uint32_t now = millis();
   int sx = lv_obj_get_scroll_x(tv);
   bool settled = sx % 360 == 0;
+  pw_tick(sb_off, sb_off_t, settled, sub_kind == SET_BATTERY);   // v19: battery poll, sleep request, auto sleep, low battery
   ui_settled = settled;
   static bool want_slow = false;
   if (now - last_tk >= 33) {   // ~30 Hz: Tauke face, recorder state machine, settings sub-screens

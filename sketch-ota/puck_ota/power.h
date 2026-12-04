@@ -1,0 +1,322 @@
+// Battery + power (v19 Thomas / v11 Li Li). Shared file: keep the two repos' copies identical.
+//
+// BATTERY. The board has NO battery ADC pin. The battery voltage goes to a TI BQ27220 fuel gauge on the shared I2C bus
+// (address 0x55, SDA 11, SCL 10) that measures voltage, current and charge and reports state of charge. Source:
+// docs.waveshare.com/ESP32-S3-Touch-LCD-1.85B (Peripheral quick reference) and Waveshare's own battery code in
+// ESP32-S3-Touch-LCD-1.85B/examples/esp-idf/05_bq27220 (bsp_board.cpp).
+//   * The gauge ships with a 3000 mAh default. A 500 mAh pack then reads a wrong %. Waveshare's own firmware writes a
+//     500 mAh profile into the gauge; bat_gauge_init() does the same (ported from bsp_board.cpp), only when the gauge
+//     does not already say 500 mAh, so a normal boot costs one I2C read.
+//   * If the gauge is not usable (no profile, not initialised, or its % is far from what the voltage says) the % is
+//     estimated from the voltage with the gauge's own 500 mAh open-circuit table and shown with a "~".
+//   * Charging is the measured current (> +5 mA). USB presence is seen from USB SOF packets (a charger adds none).
+//
+// POWER. The PWR key and the power latch are not wired to any GPIO, so software cannot cut power. The lowest state
+// software can reach is ESP32-S3 deep sleep (CPU, RAM, Wi-Fi off; RTC clock IC and gauge stay powered). BOOT (GPIO0)
+// wakes it (EXT1, any-low); wake is a normal boot. pw_sleep_now() puts every peripheral down first. Holding the PWR
+// key 2 s is the only true power-off (hardware); with USB plugged in it stays on.
+//
+// Sketch must provide (defined after this file): pw_before_sleep() and pw_busy(). Needs recorder.h, ui_style.h,
+// Display_ST77916.h, LVGL_Driver.h, status_txt, FW_VERSION-independent.
+#pragma once
+#include <Wire.h>
+#include <Preferences.h>
+#include "driver/gpio.h"
+#include "driver/rtc_io.h"
+#include "esp_sleep.h"
+#include "soc/usb_serial_jtag_reg.h"
+#include "SD_MMC.h"
+
+#define BQ_ADDR          0x55
+#define BAT_DESIGN_MAH   500
+#define PW_PIN_BOOT      0
+#define PW_LOW_MV        3350     // below this (loaded, 3 polls in a row, not charging) the puck sleeps to protect the cell
+
+static void pw_before_sleep();    // sketch: close games / cancel voice, etc. (main task)
+static bool pw_busy();            // sketch: extra "do not auto-sleep now" conditions
+
+// ---------- raw gauge access ----------
+static bool bq_read(uint8_t reg, uint8_t *b, int n) {
+  Wire.beginTransmission(BQ_ADDR); Wire.write(reg);
+  if (Wire.endTransmission(false)) return false;
+  if (Wire.requestFrom((uint8_t)BQ_ADDR, (uint8_t)n) != n) return false;
+  for (int i = 0; i < n; i++) b[i] = Wire.read();
+  return true;
+}
+static bool bq_write(const uint8_t *d, int n) {
+  Wire.beginTransmission(BQ_ADDR); for (int i = 0; i < n; i++) Wire.write(d[i]);
+  return Wire.endTransmission(true) == 0;
+}
+static bool bq_rd16(uint8_t reg, uint16_t *v) { uint8_t b[2]; if (!bq_read(reg, b, 2)) return false; *v = b[0] | (b[1] << 8); return true; }
+static bool bq_ctl(uint16_t c) { uint8_t d[3] = {0x00, (uint8_t)c, (uint8_t)(c >> 8)}; return bq_write(d, 3); }
+
+struct BqParam { uint16_t addr, val; uint8_t size; };
+// Waveshare's factory 500 mAh CEDV profile (bsp_board.cpp). Data memory values are big-endian.
+static const BqParam BQ_PROFILE[] = {
+  {0x929b, 0x0d11, 2}, {0x929f, BAT_DESIGN_MAH, 2},
+  {0x926d, 0, 2}, {0x926b, 200, 2}, {0x9268, 20, 1},
+  {0x92b4, 3490, 2}, {0x92b7, 3511, 2}, {0x92ba, 3535, 2},
+  {0x92a7, 3670, 2}, {0x92a9, 115, 2}, {0x92ab, 968, 2},
+  {0x92ad, 4547, 2}, {0x92af, 4764, 2}, {0x92b1, 11, 1}, {0x92b2, 0, 1},
+  {0x92bd, 4147, 2}, {0x92bf, 4002, 2}, {0x92c1, 3969, 2},
+  {0x92c3, 3938, 2}, {0x92c5, 3880, 2}, {0x92c7, 3824, 2},
+  {0x92c9, 3794, 2}, {0x92cb, 3753, 2}, {0x92cd, 3677, 2},
+  {0x92cf, 3574, 2}, {0x92d1, 3490, 2},
+};
+static const uint16_t BQ_OCV_MV[11] = {4147, 4002, 3969, 3938, 3880, 3824, 3794, 3753, 3677, 3574, 3490};   // 100%,90%..0%
+
+static bool bq_param_read(const BqParam &p, uint16_t *val) {
+  uint8_t sel[3] = {0x3E, (uint8_t)p.addr, (uint8_t)(p.addr >> 8)};
+  if (!bq_write(sel, 3)) return false;
+  delay(10);
+  uint8_t raw[4] = {0};
+  if (!bq_read(0x3E, raw, 2 + p.size)) return false;
+  if (raw[0] != sel[1] || raw[1] != sel[2]) return false;   // stale MAC response
+  *val = p.size == 1 ? raw[2] : (uint16_t)((raw[2] << 8) | raw[3]);
+  return true;
+}
+static bool bq_param_write(const BqParam &p) {
+  uint8_t raw[5] = {0x3E, (uint8_t)p.addr, (uint8_t)(p.addr >> 8), (uint8_t)(p.size == 1 ? p.val : p.val >> 8), (uint8_t)p.val};
+  if (!bq_write(raw, 3 + p.size)) return false;
+  delay(10);
+  uint8_t sum = 0; for (int i = 1; i < 3 + p.size; i++) sum += raw[i];
+  uint8_t commit[3] = {0x60, (uint8_t)(0xFF - sum), (uint8_t)(4 + p.size)};
+  if (!bq_write(commit, 3)) return false;
+  delay(10);
+  uint16_t v = 0;
+  return bq_param_read(p, &v) && v == p.val;
+}
+static bool bq_wait_op(uint16_t mask, uint16_t want) {   // OperationStatus (0x3A), up to 3 s
+  for (int i = 0; i < 60; i++) {
+    uint16_t s; if (!bq_rd16(0x3A, &s)) return false;
+    if ((s & mask) == want) return true;
+    delay(50);
+  }
+  return false;
+}
+
+static char g_bat_prof[48] = "gauge: not checked";   // shown in Settings > Battery
+
+// Once at boot, after I2C_Init(). Cheap when the gauge already has 500 mAh.
+static void bat_gauge_init() {
+  uint16_t design = 0, st = 0;
+  if (!bq_rd16(0x3C, &design) || !bq_rd16(0x0A, &st)) { snprintf(g_bat_prof, sizeof g_bat_prof, "gauge not found"); return; }
+  if (design == BAT_DESIGN_MAH) { snprintf(g_bat_prof, sizeof g_bat_prof, "gauge: 500 mAh OK"); return; }
+  if (!(st & (1u << 3))) { snprintf(g_bat_prof, sizeof g_bat_prof, "no battery (gauge %u mAh)", design); return; }   // retry next boot
+  Serial.printf("[bat] gauge design %u mAh, applying 500 mAh profile\n", design);
+  bool ok = true;
+  uint16_t op = 0;
+  if (!bq_rd16(0x3A, &op)) ok = false;
+  if (ok && (op & 0x0006) == 0x0006) {                       // sealed: unseal with TI's default keys
+    ok = bq_ctl(0x0414); delay(10);
+    if (ok) ok = bq_ctl(0x3672);
+    if (ok) ok = bq_wait_op(0x0006, 0x0004);
+  } else if (ok && (op & 0x0006) == 0) ok = false;
+  if (ok && !(op & 0x0400)) ok = bq_ctl(0x0090);             // ENTER_CFG_UPDATE
+  if (ok) ok = bq_wait_op(0x0400, 0x0400);
+  if (ok) ok = bq_param_write({0x929d, BAT_DESIGN_MAH, 2});   // initial full-charge capacity
+  for (size_t i = 0; ok && i < sizeof(BQ_PROFILE) / sizeof(BQ_PROFILE[0]); i++) ok = bq_param_write(BQ_PROFILE[i]);
+  // always try to leave config mode and re-seal, even after an error
+  if (bq_rd16(0x3A, &op) && (op & 0x0400)) { if (bq_ctl(0x0091)) bq_wait_op(0x0420, 0x0020); }   // EXIT_CFG_UPDATE_REINIT
+  bq_ctl(0x0030); bq_wait_op(0x0006, 0x0006);                // SEALED
+  uint16_t d2 = 0; bq_rd16(0x3C, &d2);
+  ok = ok && d2 == BAT_DESIGN_MAH;
+  snprintf(g_bat_prof, sizeof g_bat_prof, ok ? "gauge set to 500 mAh" : "gauge setup failed (%u mAh)", d2);
+  Serial.printf("[bat] %s\n", g_bat_prof);
+}
+
+// ---------- readings ----------
+struct BatInfo {
+  bool ok;           // gauge answered on the last poll
+  bool present;      // gauge says a battery is connected
+  bool est;          // % comes from voltage (gauge not trusted)
+  bool charging, full, usb, stale;   // stale: gauge % disagrees with the voltage (battery hot-plugged after USB)
+  int pct, mv, ma, avg_ma, rem_mah, full_mah, volt_pct, tte_min;
+};
+static BatInfo g_bat = {};
+static uint32_t g_bat_t = 0;
+static int g_bat_fail = 0, g_bat_low = 0, g_bat_stale = 0;
+static bool g_bat_reset_done = false;
+
+static int bat_pct_from_mv(int mv) {   // linear between the gauge's 11 open-circuit points
+  if (mv >= BQ_OCV_MV[0]) return 100;
+  if (mv <= BQ_OCV_MV[10]) return 0;
+  for (int i = 0; i < 10; i++) if (mv <= BQ_OCV_MV[i] && mv >= BQ_OCV_MV[i + 1])
+    return 100 - i * 10 - (BQ_OCV_MV[i] - mv) * 10 / (BQ_OCV_MV[i] - BQ_OCV_MV[i + 1]);
+  return 0;
+}
+static bool usb_host_seen() {   // USB SOF frame counter moves only when a computer/hub is talking to the port
+  static uint32_t last = 0xFFFFFFFF; static bool seen = false;
+  uint32_t f = REG_READ(USB_SERIAL_JTAG_FRAM_NUM_REG) & USB_SERIAL_JTAG_SOF_FRAME_INDEX_V;
+  if (last != 0xFFFFFFFF) seen = f != last;
+  last = f; return seen;
+}
+static void bat_poll() {   // main task only (I2C)
+  uint16_t st, op, mv, cur, avg, soc, rem, full, des;
+  if (!bq_rd16(0x0A, &st) || !bq_rd16(0x3A, &op) || !bq_rd16(0x08, &mv) || !bq_rd16(0x0C, &cur) || !bq_rd16(0x14, &avg) ||
+      !bq_rd16(0x2C, &soc) || !bq_rd16(0x10, &rem) || !bq_rd16(0x12, &full) || !bq_rd16(0x3C, &des)) {
+    if (++g_bat_fail >= 3) g_bat.ok = false;   // one bad read never turns into 0%
+    return;
+  }
+  g_bat_fail = 0;
+  BatInfo b = {};
+  b.ok = true; b.present = (st & (1u << 3)) && mv > 2500; b.mv = mv;
+  b.ma = (int16_t)cur; b.avg_ma = (int16_t)avg; b.rem_mah = rem; b.full_mah = full;
+  b.usb = usb_host_seen();
+  b.charging = b.ma > 5; b.full = (st & (1u << 9)) != 0;
+  b.volt_pct = bat_pct_from_mv(mv);
+  bool init = (op & (1u << 5)) && !(op & (1u << 10));
+  bool use_gauge = b.present && init && des == BAT_DESIGN_MAH && soc <= 100;
+  int vref = b.volt_pct - (b.charging ? 15 : 0);                // terminal voltage is raised while charging
+  if (use_gauge && abs((int)soc - vref) > 30) { use_gauge = false; b.stale = true; }
+  b.est = !use_gauge;
+  b.pct = use_gauge ? (int)soc : b.volt_pct;
+  b.tte_min = (!b.charging && b.avg_ma < -5 && b.rem_mah > 0 && b.est == false) ? (int)((long)b.rem_mah * 60 / -b.avg_ma) : -1;
+  g_bat = b;
+}
+// Same effect as "unplug USB and battery, plug the battery first, then USB" (Waveshare FAQ): the gauge restarts and re-reads
+// the cell voltage. Needs the unseal keys; the gauge re-seals itself on reset. Once per boot, only when the % looks stale.
+static void bat_gauge_reset() {
+  Serial.println("[bat] gauge % disagrees with voltage -> resetting gauge");
+  uint16_t op = 0; bool ok = bq_rd16(0x3A, &op);
+  if (ok && (op & 0x0006) == 0x0006) { ok = bq_ctl(0x0414); delay(10); if (ok) ok = bq_ctl(0x3672); if (ok) ok = bq_wait_op(0x0006, 0x0004); }
+  if (ok) ok = bq_ctl(0x0041);                               // RESET
+  delay(500);
+  bool back = false;
+  for (int i = 0; i < 60 && !back; i++) { delay(100); back = bq_rd16(0x3A, &op) && (op & (1u << 5)); }   // INITCOMP
+  snprintf(g_bat_prof, sizeof g_bat_prof, back ? "gauge restarted (was stale)" : "gauge restart failed");
+}
+static void bat_state_text(char *o, size_t n) {
+  if (!g_bat.ok) snprintf(o, n, "Gauge not responding");
+  else if (!g_bat.present) snprintf(o, n, "No battery (USB)");
+  else if (g_bat.charging) snprintf(o, n, "Charging");
+  else if (g_bat.full) snprintf(o, n, "Full");
+  else if (g_bat.ma < -5) {
+    if (g_bat.tte_min >= 0) snprintf(o, n, "~%dh%02dm left", g_bat.tte_min / 60, g_bat.tte_min % 60);
+    else snprintf(o, n, "On battery");
+  } else snprintf(o, n, g_bat.usb ? "USB power" : "Idle");
+}
+static void bat_level_text(char *o, size_t n) {   // "78%" / "~78%"
+  if (!g_bat.ok || !g_bat.present) snprintf(o, n, "--");
+  else snprintf(o, n, "%s%d%%", g_bat.est ? "~" : "", g_bat.pct);
+}
+static void bat_icon_text(char *o, size_t n) {   // small status indicator: symbol + %
+  if (!g_bat.ok || !g_bat.present) { snprintf(o, n, "%s", g_bat.ok ? "USB" : ""); return; }
+  const char *sym = g_bat.charging ? LV_SYMBOL_CHARGE : g_bat.pct > 85 ? LV_SYMBOL_BATTERY_FULL : g_bat.pct > 60 ? LV_SYMBOL_BATTERY_3 :
+                    g_bat.pct > 35 ? LV_SYMBOL_BATTERY_2 : g_bat.pct > 12 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+  snprintf(o, n, "%s %s%d%%", sym, g_bat.est ? "~" : "", g_bat.pct);
+}
+
+// ---------- sleep settings ----------
+static uint32_t g_slp_ms = 30000;   // auto deep sleep after the screen has been off this long; 0 = never
+static void pw_load() { Preferences p; if (p.begin("puck", true)) { g_slp_ms = (uint32_t)p.getInt("slp", 30000); p.end(); } }
+static void pw_cycle_auto() {   // 30 s -> 5 min -> never
+  g_slp_ms = g_slp_ms == 30000 ? 300000 : (g_slp_ms == 300000 ? 0 : 30000);
+  Preferences p; if (p.begin("puck", false)) { p.putInt("slp", (int)g_slp_ms); p.end(); }
+}
+static const char *pw_auto_text() { return g_slp_ms == 30000 ? "Auto: 30 s" : (g_slp_ms == 300000 ? "Auto: 5 min" : "Auto: off"); }
+
+static volatile bool pw_req = false;          // set by UI callbacks / the BOOT button, handled in pw_tick() on the main loop
+static const char *pw_req_why = "";
+static void pw_request_sleep(const char *why) { pw_req_why = why; pw_req = true; }
+
+// ---------- boot: undo what the last deep sleep held ----------
+static const gpio_num_t PW_HOLD_LOW[]  = {(gpio_num_t)LCD_Backlight_PIN, (gpio_num_t)9};                          // backlight, speaker amp
+static const gpio_num_t PW_HOLD_HIGH[] = {(gpio_num_t)EXAMPLE_LCD_PIN_NUM_RST, (gpio_num_t)ESP_PANEL_LCD_SPI_IO_CS};   // LCD reset, LCD CS
+static bool pw_woke = false;
+static void pw_boot() {   // FIRST thing in setup(): without this the held backlight pin ignores Backlight_Init()
+  pw_woke = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;
+  gpio_deep_sleep_hold_dis();
+  for (gpio_num_t g : PW_HOLD_LOW) gpio_hold_dis(g);
+  for (gpio_num_t g : PW_HOLD_HIGH) gpio_hold_dis(g);
+  if (pw_woke) rtc_gpio_deinit((gpio_num_t)PW_PIN_BOOT);
+}
+
+// ---------- peripherals down ----------
+static bool i2c_ack(uint8_t a) { Wire.beginTransmission(a); return Wire.endTransmission(true) == 0; }
+static void i2c_w(uint8_t a, uint8_t r, uint8_t v) { Wire.beginTransmission(a); Wire.write(r); Wire.write(v); Wire.endTransmission(true); }
+static void pw_codecs_down() {
+  // ES8311 @0x18: Espressif esp_codec_dev es8311_suspend() sequence
+  if (i2c_ack(0x18)) {
+    static const uint8_t s[][2] = {{0x32,0x00},{0x17,0x00},{0x0E,0xFF},{0x12,0x02},{0x14,0x00},{0x0D,0xFA},{0x15,0x00},{0x02,0x10},
+                                   {0x00,0x00},{0x00,0x1F},{0x01,0x30},{0x01,0x00},{0x45,0x00},{0x0D,0xFC},{0x02,0x00}};
+    for (auto &w : s) i2c_w(0x18, w[0], w[1]);
+  }
+  // ES7210 @0x40: esp_codec_dev es7210_stop() sequence
+  if (i2c_ack(0x40)) {
+    static const uint8_t s[][2] = {{0x47,0xFF},{0x48,0xFF},{0x49,0xFF},{0x4A,0xFF},{0x4B,0xFF},{0x4C,0xFF},{0x40,0xC0},{0x01,0x7F},{0x06,0x07}};
+    for (auto &w : s) i2c_w(0x40, w[0], w[1]);
+  }
+}
+static void pw_overlay(const char *l1, const char *l2) {
+  lv_obj_t *o = lv_obj_create(lv_layer_top()); lv_obj_remove_style_all(o);
+  lv_obj_set_size(o, 360, 360); lv_obj_set_pos(o, 0, 0);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(o, lv_color_hex(C_BG), 0);
+  lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t *a = ui_label(o, &lv_font_montserrat_20, C_TEXT, 280, l1); lv_obj_align(a, LV_ALIGN_CENTER, 0, -16);
+  lv_obj_t *b = ui_label(o, &lv_font_montserrat_14, C_GREY, 260, l2); lv_obj_align(b, LV_ALIGN_CENTER, 0, 24);
+  lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL);
+}
+
+// Full shutdown of everything the code controls, then deep sleep. Never returns.
+static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Press BOOT to wake") {
+  Serial.printf("[power] deep sleep (%s)\n", why);
+  pw_before_sleep();                                   // games / voice (sketch)
+  // 1. a recording in progress is stopped and finalised first (WAV header + file closed), playback stopped
+  if (rec.state == REC_RECORDING || rec.state == REC_PAUSED) rec_stop();
+  for (int i = 0; i < 600 && rec.state != REC_IDLE; i++) delay(10);   // up to 6 s
+  if (rec.state != REC_IDLE) rec_force_idle("sleep");
+  if (rec_playing) rec_play_stop();
+  if (talk_playing) talk_play_stop();
+  for (int i = 0; i < 100 && (rec_playing || talk_playing); i++) delay(10);
+  // 2. message while the light is still on, at least 1.2 s, and wait for BOOT to be let go (it is the wake pin)
+  if (screen_on) pw_overlay("Sleeping", msg2);
+  uint32_t t0 = millis();
+  pinMode(PW_PIN_BOOT, INPUT_PULLUP);
+  uint32_t up = 0;
+  for (;;) {
+    if (digitalRead(PW_PIN_BOOT) == HIGH) { if (!up) up = millis(); } else up = 0;
+    if (millis() - t0 >= (screen_on ? 1200u : 100u) && up && millis() - up >= 150) break;
+    delay(10);
+  }
+  // 3. peripherals down
+  Set_Backlight(0); ledcDetach(LCD_Backlight_PIN);
+  pinMode(LCD_Backlight_PIN, OUTPUT); digitalWrite(LCD_Backlight_PIN, LOW);
+  LCD_Power(false);                                    // panel display-off + sleep-in
+  i2c_w(0x15, 0xA5, 0x03);                             // touch controller (CST816S) deep sleep; reset wakes it at next boot
+  pw_codecs_down();                                    // ES8311 + ES7210 power-down
+  pinMode(9, OUTPUT); digitalWrite(9, LOW);            // speaker amp off
+  if (!strcmp(rec.storage, "SD")) SD_MMC.end();        // release the card (it cannot be powered off: no switch on the board)
+  pinMode(EXAMPLE_LCD_PIN_NUM_RST, OUTPUT); digitalWrite(EXAMPLE_LCD_PIN_NUM_RST, HIGH);
+  pinMode(ESP_PANEL_LCD_SPI_IO_CS, OUTPUT); digitalWrite(ESP_PANEL_LCD_SPI_IO_CS, HIGH);
+  for (gpio_num_t g : PW_HOLD_LOW) gpio_hold_en(g);    // keep backlight / amp off and the panel idle through deep sleep
+  for (gpio_num_t g : PW_HOLD_HIGH) gpio_hold_en(g);
+  gpio_deep_sleep_hold_en();
+  // 4. wake on BOOT (GPIO0, pulled up on the board, low when pressed)
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  esp_sleep_enable_ext1_wakeup_io(1ULL << PW_PIN_BOOT, ESP_EXT1_WAKEUP_ANY_LOW);
+  rtc_gpio_pullup_en((gpio_num_t)PW_PIN_BOOT); rtc_gpio_pulldown_dis((gpio_num_t)PW_PIN_BOOT);   // after the enable call (it resets the pad)
+  Serial.flush();
+  esp_deep_sleep_start();
+  for (;;) delay(1000);
+}
+
+// ---------- main-loop service ----------
+static bool pw_idle_ok() {
+  return rec.state == REC_IDLE && !rec_playing && !talk_playing && !pw_busy() &&
+         strncmp(status_txt, "Updating", 8) && strncmp(status_txt, "Checking", 8);
+}
+// Call every loop(). screen_off/off_t come from screen_btn.h; batt_open = Settings > Battery is showing (poll faster).
+static void pw_tick(bool screen_off, uint32_t off_t, bool settled, bool batt_open) {
+  uint32_t now = millis();
+  uint32_t period = batt_open ? 1000 : (screen_off ? 15000 : 5000);
+  if (now - g_bat_t >= period && (settled || screen_off)) {
+    g_bat_t = now; bat_poll();
+    if (g_bat.ok && g_bat.present && !g_bat.charging && g_bat.mv < PW_LOW_MV) g_bat_low++; else g_bat_low = 0;
+    if (g_bat.ok && g_bat.stale) g_bat_stale++; else g_bat_stale = 0;
+    if (g_bat_stale >= 3 && !g_bat_reset_done) { g_bat_reset_done = true; bat_gauge_reset(); bat_poll(); }
+  }
+  if (pw_req) { pw_req = false; pw_sleep_now(pw_req_why, !screen_off); }
+  if (g_bat_low >= 3) { pw_sleep_now("battery low", !screen_off, "Battery low - charge me"); }
+  if (screen_off && g_slp_ms && now - off_t >= g_slp_ms && pw_idle_ok()) pw_sleep_now("screen off timeout", false);
+}
