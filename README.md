@@ -101,3 +101,11 @@ eyes (idle blink / listening look-up / thinking side-to-side / speaking squish+b
   requested). The live header rewrite seeks back to end-of-file and is checked. New files never overwrite an existing name.
   Serial: `[rec] save ... expected .. B, file .. B`.
 - Storage details live only in Settings > Storage.
+
+
+## Games (v22)
+Games page = Sudoku, Poker and Chinese chess (Flappy/Snake removed in v20). Logic is header-only and PC-tested:
+- `xq_logic.h` (Xiangqi rules + alpha-beta AI) -> `tests/xq_test.c` (perft 44 / 1920 / 79666 / 3290240 matches the published values, flying general, self-play).
+- `poker_logic.h` (hand evaluator, side pots, bots) -> `tests/pk_test.c` (hand ranks, equity sanity, 16k simulated hands with chip conservation).
+- Run: `gcc -O2 -std=gnu11 tests/xq_test.c -o /tmp/xq_test && /tmp/xq_test` (same for pk_test).
+- Fonts: `tools_fonts.sh` (14 piece glyphs + 楚河漢界 + card suits as small LVGL fonts). Save files on internal FAT: `/games/poker.dat` (chips), `/games/xq.dat` (stats + game in progress).

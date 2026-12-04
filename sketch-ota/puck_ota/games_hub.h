@@ -5,12 +5,16 @@
 #pragma once
 #include <Preferences.h>
 #include "game_sudoku.h"
+#include "game_poker.h"      // v22
+#include "game_xiangqi.h"    // v22
 
 struct GhGame { const char *name, *glyph; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); };
-static const GhGame gh_games[1] = {
+static const GhGame gh_games[3] = {
   { "Sudoku", LV_SYMBOL_LIST, sudoku_open, sudoku_close },
+  { "Poker", LV_SYMBOL_SHUFFLE, poker_open, poker_close },
+  { "Chinese chess", LV_SYMBOL_PLAY, xiangqi_open, xiangqi_close },
 };
-#define GH_N 1
+#define GH_N 3
 static lv_obj_t *gh_sub[GH_N], *gh_cont = NULL;
 static int gh_cur = -1, gh_pending = -1;
 
@@ -33,6 +37,8 @@ static int gh_get_int(const char *key) {
 static void gh_refresh() {
   char t[48];
   for (int i = 0; i < GH_N; i++) {
+    if (i == 1) { lv_label_set_text(gh_sub[i], "Texas Hold'em vs bots"); continue; }
+    if (i == 2) { lv_label_set_text(gh_sub[i], "Xiangqi vs the puck"); continue; }
     {   // Sudoku: best times per difficulty
       const char *k[3] = {"sdk_e", "sdk_m", "sdk_h"}; char a[3][8];
       for (int d = 0; d < 3; d++) { int s = gh_get_int(k[d]); if (s) snprintf(a[d], 8, "%d:%02d", s / 60, s % 60); else strcpy(a[d], "--"); }
@@ -69,7 +75,7 @@ static void gh_row_cb(lv_event_t *e) {
   gh_pending = (int)(intptr_t)lv_event_get_user_data(e);
   lv_async_call(gh_launch_async, NULL);
 }
-// Self-test: long-press the "Games" title -> opens/closes Sudoku 10x, logging heap (serial 115200)
+// Self-test: long-press the "Games" title -> opens/closes every game 10x, logging heap (serial 115200)
 static int gh_stress = 0; static uint32_t gh_stress_t = 0;
 static void gh_stress_cb(lv_event_t *e) { if (!gh_stress && gh_cur < 0) { gh_stress = 1; gh_stress_t = millis(); Serial.println("[games] stress test start"); gh_mem("stress start"); } }
 static void gh_stress_step() {
