@@ -39,7 +39,7 @@ extern volatile bool rec_play_paused;
 extern volatile uint32_t rec_play_pos, rec_play_total;
 extern volatile bool rec_playing;
 
-// ---- Tauke voice: push-to-talk capture into RAM, and playback of PCM from RAM ----
+// ---- RAM capture/playback (Settings tests): push-to-talk capture into RAM, and playback of PCM from RAM ----
 // Call start/stop/play from the UI task (they touch I2C codecs).
 bool talk_cap_start(int16_t *buf, uint32_t max_samples);  // 16 kHz mono
 uint32_t talk_cap_stop();                                  // returns samples captured (waits for capture task)

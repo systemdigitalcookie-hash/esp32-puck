@@ -517,7 +517,7 @@ void rec_play(const char *name) {
 void rec_play_stop() { play_stop = true; rec_play_paused = false; }
 void rec_play_toggle_pause() { if (rec_playing) rec_play_paused = !rec_play_paused; }
 
-// ---------------- Tauke: push-to-talk capture to RAM / playback from RAM ----------------
+// ---------------- Audio helpers (Settings speaker/mic test): capture to RAM / playback from RAM ----------------
 volatile uint32_t talk_cap_n = 0;
 volatile bool talk_playing = false;
 volatile uint32_t talk_play_pos = 0;

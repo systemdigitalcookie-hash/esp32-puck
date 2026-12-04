@@ -147,7 +147,7 @@ static void bright_cb(lv_event_t *e) {
   char b[24]; snprintf(b, sizeof b, "%d%%", g_bright); lv_label_set_text(sub_lbl, b);
   if (lv_event_get_code(e) == LV_EVENT_RELEASED) settings_save_int("bright", g_bright);
 }
-static bool audio_free() { return rec.state == REC_IDLE && !rec_playing && !talk_playing && tk_state != TK_LISTEN && tk_state != TK_THINK && tk_state != TK_SPEAK; }
+static bool audio_free() { return rec.state == REC_IDLE && !rec_playing && !talk_playing; }
 
 static void test_spk_cb(lv_event_t *e) {
   if (!beep_buf) beep_buf = (int16_t *)heap_caps_malloc(16000 * 2, MALLOC_CAP_SPIRAM);

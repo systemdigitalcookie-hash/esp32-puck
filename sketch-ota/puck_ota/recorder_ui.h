@@ -1,7 +1,7 @@
 // ================= Recorder page (v10): explicit state machine + recent recordings + detail screen =================
 // States: READY (record button + recent list) -> RECORDING (pulsing dot, big timer, level, Pause/Stop) <-> PAUSED
 //         -> SAVING (spinner) -> SAVED (check, 2 s) -> READY;  any failure -> ERROR (message + Retry / OK).
-// Included from puck_ota.ino after ui_style.h / nav_apply() / tauke_ui.h.
+// Included from puck_ota.ino after ui_style.h / nav_apply().
 #pragma once
 
 enum { RU_READY = 0, RU_REC, RU_PAUSED, RU_SAVING, RU_SAVED, RU_ERROR };
@@ -65,7 +65,6 @@ static void ru_set(int s) {
 static void ru_error(const char *m) { snprintf(ru_err, sizeof ru_err, "%s", m && m[0] ? m : "Something went wrong"); ru_set(RU_ERROR); }
 
 static void ru_start() {
-  if (tk_state != TK_IDLE && tk_state != TK_ERROR) { ru_error("Tauke is using the mic"); return; }
   if (rec_playing) rec_play_stop();
   rec_start();
   if (rec.state == REC_RECORDING) ru_set(RU_REC);
@@ -100,7 +99,7 @@ static void rd_gesture_cb(lv_event_t *e) { if (lv_indev_get_gesture_dir(lv_indev
 static void rd_play_cb(lv_event_t *e) {
   if (!ru_debounce()) return;
   if (rec_playing) { rec_play_toggle_pause(); return; }
-  if (rec.state != REC_IDLE || (tk_state != TK_IDLE && tk_state != TK_ERROR)) { lv_label_set_text(rd_time, "Audio busy"); return; }
+  if (rec.state != REC_IDLE) { lv_label_set_text(rd_time, "Audio busy"); return; }
   rec_play(rd_f.name);
   if (!rec_playing) lv_label_set_text(rd_time, rec.msg);
 }

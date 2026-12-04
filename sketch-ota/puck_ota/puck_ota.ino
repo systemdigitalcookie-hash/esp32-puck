@@ -32,18 +32,17 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // v15: was 8 KB; LVGL event chains + gam
 static char status_txt[96] = "v" FW_STR " booting";
 static volatile bool want_check = false;
 static lv_obj_t *tv, *dots[5], *lbl_clock, *lbl_date, *lbl_tsrc, *lbl_bat;
-#define NPAGES 5   // 0 Recorder (+ recordings), 1 Tauke, 2 Clock, 3 Games, 4 Settings
-#define PG_TAUKE 1
-#define PG_GAME 3
-#define PG_STATUS 4
-// one place decides whether pages can be swiped (recording, talking to Tauke, playing the game lock it)
-static bool lock_rec = false, lock_tk = false, lock_game = false;
+#define NPAGES 4   // 0 Recorder (+ recordings), 1 Clock (home), 2 Games, 3 Settings   (v21: Tauke page removed)
+#define PG_CLOCK 1
+#define PG_GAME 2
+#define PG_STATUS 3
+// one place decides whether pages can be swiped (recording and playing the game lock it)
+static bool lock_rec = false, lock_game = false;
 static bool ui_settled = true;   // v16: tileview at rest (not mid-swipe); slow SD/I2C work waits for this
 static void nav_apply() {
-  if (lock_rec || lock_tk || lock_game) lv_obj_clear_flag(tv, LV_OBJ_FLAG_SCROLLABLE);
+  if (lock_rec || lock_game) lv_obj_clear_flag(tv, LV_OBJ_FLAG_SCROLLABLE);
   else lv_obj_add_flag(tv, LV_OBJ_FLAG_SCROLLABLE);
 }
-#include "tauke_ui.h"
 #include "recorder_ui.h"
 
 static void btn_cb(lv_event_t *e) { want_check = true; }
@@ -56,7 +55,7 @@ static void net_task(void *) {
     if (wn_service()) snprintf(status_txt, sizeof status_txt, "%s", WiFi.localIP().toString().c_str());
     if (want_check) {
       want_check = false;
-      if (rec.state != REC_IDLE || tk_state != TK_IDLE) { snprintf(status_txt, sizeof status_txt, "stop recording / Tauke first"); continue; }
+      if (rec.state != REC_IDLE) { snprintf(status_txt, sizeof status_txt, "stop recording first"); continue; }
       WiFiClientSecure c; c.setCACert(GH_ROOT_CAS);   // TLS validated against pinned roots
       HTTPClient h; h.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS); h.begin(c, String(OTA_BASE) + "/version.txt");
       int code = h.GET(); int remote = code == 200 ? h.getString().toInt() : -1; h.end();
@@ -148,23 +147,20 @@ static void time_tick() {
 #include "screen_btn.h"
 
 // v18 screen button (BOOT): long press = close whatever is open and go to the Clock page
-static void btn_before_off() { if (tk_state == TK_LISTEN) tk_send(); }   // finger can't lift while dark: send what was said
-// v19 deep sleep hooks (power.h): leave games (Sudoku saves on close) and stop any voice request before everything is shut down
+static void btn_before_off() {}
+// v19 deep sleep hooks (power.h): leave games (Sudoku saves on close) and stop any playback before everything is shut down
 static void pw_before_sleep() {
   if (gh_cur >= 0) gh_teardown();
-  if (tk_state == TK_LISTEN) { talk_cap_stop(); tk_go(TK_IDLE); }
-  else if (tk_state == TK_THINK) { tk_cancel = true; tk_go(TK_IDLE); }
-  else if (tk_state == TK_SPEAK) talk_play_stop();
+  if (talk_playing) talk_play_stop();   // Settings speaker/mic test
 }
-static bool pw_busy() { return tk_state != TK_IDLE; }
+static bool pw_busy() { return false; }
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
   sub_close();                                       // Settings sub-screen, Wi-Fi picker/keyboard, mic test
-  if (tk_state == TK_THINK) { tk_cancel = true; tk_set_caption("Cancelled", C_GREY); tk_go(TK_IDLE); }
-  else if (tk_state == TK_SPEAK) talk_play_stop();
+  if (talk_playing) talk_play_stop();
   if (ru == RU_ERROR) ru_set(RU_READY);
-  if (!lock_rec && !lock_tk) lv_obj_set_tile_id(tv, 2, 0, LV_ANIM_OFF);   // a running recording keeps its page
+  if (!lock_rec) lv_obj_set_tile_id(tv, PG_CLOCK, 0, LV_ANIM_OFF);   // a running recording keeps its page
 }
 
 static void build_ui() {
@@ -181,18 +177,14 @@ static void build_ui() {
   lv_obj_set_style_bg_color(tv, lv_color_hex(C_BG), 0); lv_obj_set_style_bg_opa(tv, LV_OPA_COVER, 0);
   lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
   lv_obj_t *t0 = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);
-  lv_obj_t *tk = lv_tileview_add_tile(tv, 1, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
-  lv_obj_t *t1 = lv_tileview_add_tile(tv, 2, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
-  lv_obj_t *t2 = lv_tileview_add_tile(tv, 3, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
-  lv_obj_t *t3 = lv_tileview_add_tile(tv, 4, 0, LV_DIR_LEFT);
+  lv_obj_t *t1 = lv_tileview_add_tile(tv, 1, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
+  lv_obj_t *t2 = lv_tileview_add_tile(tv, 2, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
+  lv_obj_t *t3 = lv_tileview_add_tile(tv, 3, 0, LV_DIR_LEFT);
 
   // ---------- page 0: recorder + recent recordings ----------
   ru_build(t0);
 
-  // ---------- page 1: Tauke voice ----------
-  tk_build(tk);
-
-  // ---------- page 2: clock ----------
+  // ---------- page 1: clock (home) ----------
   lbl_clock = ui_label(t1, &lv_font_montserrat_48, C_TEXT, 260, "--:--");
   lv_obj_align(lbl_clock, LV_ALIGN_TOP_MID, 0, 122);
   lbl_date = ui_label(t1, &lv_font_montserrat_16, C_TEXT, 260, "");
@@ -202,10 +194,10 @@ static void build_ui() {
   lbl_bat = ui_label(t1, &lv_font_montserrat_14, C_GREY, 160, "");   // v19: battery indicator
   lv_obj_align(lbl_bat, LV_ALIGN_TOP_MID, 0, 246);
 
-  // ---------- page 3: Games hub ----------
+  // ---------- page 2: Games hub ----------
   gh_build(t2);
 
-  // ---------- page 4: settings (Android-style list) ----------
+  // ---------- page 3: settings (Android-style list) ----------
   settings_build(t3);
 
   // ---------- page dots ----------
@@ -214,7 +206,7 @@ static void build_ui() {
     lv_obj_set_size(dots[i], 6, 6); lv_obj_set_style_radius(dots[i], LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dots[i], LV_OPA_COVER, 0);
     lv_obj_clear_flag(dots[i], LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(dots[i], LV_ALIGN_TOP_MID, (i - 2) * 14, 342);
+    lv_obj_align(dots[i], LV_ALIGN_TOP_MID, (2 * i - (NPAGES - 1)) * 7, 342);
   }
 }
 
@@ -246,9 +238,8 @@ void loop() {
   pw_tick(sb_off, sb_off_t, settled, sub_kind == SET_BATTERY);   // v19: battery poll, sleep request, auto sleep, low battery
   ui_settled = settled;
   static bool want_slow = false;
-  if (now - last_tk >= 33) {   // ~30 Hz: Tauke face, recorder state machine, settings sub-screens
+  if (now - last_tk >= 33) {   // ~30 Hz: recorder state machine, settings sub-screens
     last_tk = now;
-    tk_tick(last_page == PG_TAUKE || sx / 360 == PG_TAUKE || (sx + 359) / 360 == PG_TAUKE);
     ru_tick(now);
     sub_tick();
   }

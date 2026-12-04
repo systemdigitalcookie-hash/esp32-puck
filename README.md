@@ -29,7 +29,10 @@ FQBN: `esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_1
 ## Recorder hardware notes
 Dual mic via ES7210 + ES8311 codec/speaker pads; I2S MCLK=2 BCLK=48 WS=38 DIN=39 DOUT=47; I2C SDA=11 SCL=10; microSD SDMMC 4-bit CLK15 CMD14 D0=16 D1=17 D2=12 D3=13; 8 MB PSRAM. Waveshare ESP-IDF example `06_mic_test` and Arduino `06_esp_sr` are the starting points.
 
-## Tauke voice page (v6+)
+## Tauke voice page (v6-v20, REMOVED in v21)
+
+> v21 removed the Tauke page, its UI code and all server/webhook calls from this firmware (`secrets.h` is no longer used). The server in `tauke-server/` and its Railway deployment are untouched. Pages are now Recorder, Clock (home), Games (Sudoku), Settings.
+
 Page 2 (swipe left from Recorder). Hold **Hold to talk**, speak, release. The puck POSTs 16 kHz mono PCM over HTTPS to the
 Tauke server, which runs xAI speech-to-text -> Grok chat ("Grok Tauke" persona, short per-device history) -> xAI text-to-speech
 (16 kHz PCM), and plays the answer through the ES8311 speaker output (amp on GPIO9). Face: white rounded head, two black oval
