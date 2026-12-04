@@ -4,17 +4,13 @@
 // on_exit just queues an async job; that job calls <x>_close() (deletes the module UI) and THEN queues the container delete (FIFO).
 #pragma once
 #include <Preferences.h>
-#include "game_flappy.h"
-#include "game_snake.h"
 #include "game_sudoku.h"
 
 struct GhGame { const char *name, *glyph; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); };
-static const GhGame gh_games[3] = {
-  { "Flappy Bird", LV_SYMBOL_UP, flappy_open, flappy_close },
-  { "Snake", LV_SYMBOL_SHUFFLE, snake_open, snake_close },
+static const GhGame gh_games[1] = {
   { "Sudoku", LV_SYMBOL_LIST, sudoku_open, sudoku_close },
 };
-#define GH_N 3
+#define GH_N 1
 static lv_obj_t *gh_sub[GH_N], *gh_cont = NULL;
 static int gh_cur = -1, gh_pending = -1;
 
@@ -37,11 +33,11 @@ static int gh_get_int(const char *key) {
 static void gh_refresh() {
   char t[48];
   for (int i = 0; i < GH_N; i++) {
-    if (i == 2) {   // Sudoku: best times per difficulty
+    {   // Sudoku: best times per difficulty
       const char *k[3] = {"sdk_e", "sdk_m", "sdk_h"}; char a[3][8];
       for (int d = 0; d < 3; d++) { int s = gh_get_int(k[d]); if (s) snprintf(a[d], 8, "%d:%02d", s / 60, s % 60); else strcpy(a[d], "--"); }
       snprintf(t, sizeof t, "Best  E %s  M %s  H %s", a[0], a[1], a[2]);
-    } else { int b = gh_get_int(i == 0 ? "flappy" : "snake"); if (b > 0) snprintf(t, sizeof t, "Best  %d", b); else snprintf(t, sizeof t, "No score yet"); }
+    }
     lv_label_set_text(gh_sub[i], t);
   }
 }
@@ -73,7 +69,7 @@ static void gh_row_cb(lv_event_t *e) {
   gh_pending = (int)(intptr_t)lv_event_get_user_data(e);
   lv_async_call(gh_launch_async, NULL);
 }
-// Self-test: long-press the "Games" title -> opens/closes Flappy, Snake and Sudoku 10x each, logging heap (serial 115200)
+// Self-test: long-press the "Games" title -> opens/closes Sudoku 10x, logging heap (serial 115200)
 static int gh_stress = 0; static uint32_t gh_stress_t = 0;
 static void gh_stress_cb(lv_event_t *e) { if (!gh_stress && gh_cur < 0) { gh_stress = 1; gh_stress_t = millis(); Serial.println("[games] stress test start"); gh_mem("stress start"); } }
 static void gh_stress_step() {
@@ -86,7 +82,7 @@ static void gh_stress_step() {
 }
 static void gh_build(lv_obj_t *t) {
   { Preferences p; if (p.begin("puck", false)) { p.remove("g_best"); p.remove("g_axis"); p.end(); } }                 // Drive game keys (v12)
-  { Preferences p; if (p.begin("games", false)) { p.remove("2048"); p.end(); } }                                   // 2048 best (v14)
+  { Preferences p; if (p.begin("games", false)) { p.remove("2048"); p.remove("flappy"); p.remove("snake"); p.end(); } }   // old game scores (2048 v14, Flappy/Snake v20)
   lv_obj_t *h = ui_title(t, "Games");
   lv_obj_add_flag(h, LV_OBJ_FLAG_CLICKABLE); lv_obj_set_ext_click_area(h, 20); lv_obj_add_event_cb(h, gh_stress_cb, LV_EVENT_LONG_PRESSED, NULL);
   ui_divider(t, 220, 62);

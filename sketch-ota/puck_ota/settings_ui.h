@@ -18,9 +18,9 @@ static void settings_load() {   // call before rec_init() so the mic gain applie
 static void settings_save_int(const char *k, int v) { Preferences p; if (p.begin("puck", false)) { p.putInt(k, v); p.end(); } }
 
 // ---------- list ----------
-enum { SET_SOUND = 0, SET_MIC, SET_DISPLAY, SET_STORAGE, SET_WIFI, SET_BATTERY, SET_ABOUT, SET_N };
-static const char *SET_TITLE[SET_N] = {"Sound", "Microphone", "Display", "Storage", "Wi-Fi", "Battery", "About"};
-static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_SYMBOL_EYE_OPEN, LV_SYMBOL_SD_CARD, LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_SETTINGS};
+enum { SET_SOUND = 0, SET_MIC, SET_DISPLAY, SET_CLOCK, SET_STORAGE, SET_WIFI, SET_BATTERY, SET_ABOUT, SET_N };
+static const char *SET_TITLE[SET_N] = {"Sound", "Microphone", "Display", "Date & time", "Storage", "Wi-Fi", "Battery", "About"};
+static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_SYMBOL_EYE_OPEN, LV_SYMBOL_BELL, LV_SYMBOL_SD_CARD, LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_SETTINGS};
 static lv_obj_t *set_sum[SET_N];
 static lv_obj_t *sub = NULL;          // open sub-screen (NULL when closed)
 static int sub_kind = -1;
@@ -68,6 +68,9 @@ static void settings_summaries() {   // 1 Hz while the Settings page is visible
   snprintf(b, sizeof b, "Volume %d", (int)g_spk_volume); ui_set_text(set_sum[SET_SOUND], b);
   snprintf(b, sizeof b, "Gain %d dB", (int)g_mic_gain); ui_set_text(set_sum[SET_MIC], b);
   snprintf(b, sizeof b, "Brightness %d%%", g_bright); ui_set_text(set_sum[SET_DISPLAY], b);
+  { time_t tn = time(nullptr);
+    if (tn > (time_t)EPOCH_2026) { struct tm tl; localtime_r(&tn, &tl); strftime(b, sizeof b, "%H:%M  %d %b %Y", &tl); } else snprintf(b, sizeof b, "Not set");
+    ui_set_text(set_sum[SET_CLOCK], b); }
   char gb[16]; fmt_gb(gb, sizeof gb, rec_free_bytes());
   snprintf(b, sizeof b, "%s %s free", rec.storage[0] ? rec.storage : "-", gb); ui_set_text(set_sum[SET_STORAGE], b);
   if (WiFi.status() == WL_CONNECTED) snprintf(b, sizeof b, "%s", WiFi.SSID().c_str()); else snprintf(b, sizeof b, "Not connected");
@@ -167,6 +170,48 @@ static void mic_test_cb(lv_event_t *e) {
 }
 static void pw_sleep_cb(lv_event_t *e) { pw_request_sleep("Settings > Battery"); }   // handled in loop() by pw_tick()
 static void pw_auto_cb(lv_event_t *e) { pw_cycle_auto(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), pw_auto_text()); }
+// ---------- Date & time (v20): +/- pickers, written to the system clock and the RTC chip ----------
+static int cs_f[5];                 // 0 day, 1 month, 2 year, 3 hour, 4 minute
+static lv_obj_t *cs_lbl[5];
+static int cs_dim(int y, int m) { static const int d[12] = {31,28,31,30,31,30,31,31,30,31,30,31}; return m == 2 && ((y % 4 == 0 && y % 100) || y % 400 == 0) ? 29 : d[m - 1]; }
+static void cs_show() {
+  char b[8];
+  for (int i = 0; i < 5; i++) { snprintf(b, sizeof b, i == 2 ? "%04d" : "%02d", cs_f[i]); lv_label_set_text(cs_lbl[i], b); }
+}
+static void cs_step_cb(lv_event_t *e) {
+  int v = (int)(intptr_t)lv_event_get_user_data(e), f = v >> 1, dir = (v & 1) ? -1 : 1;
+  static const int lo[5] = {1, 1, 2026, 0, 0}, hi[5] = {31, 12, 2099, 23, 59};
+  int mx = f == 0 ? cs_dim(cs_f[2], cs_f[1]) : hi[f];
+  cs_f[f] += dir; if (cs_f[f] > mx) cs_f[f] = lo[f]; if (cs_f[f] < lo[f]) cs_f[f] = mx;
+  if (cs_f[0] > cs_dim(cs_f[2], cs_f[1])) cs_f[0] = cs_dim(cs_f[2], cs_f[1]);   // e.g. 31 -> Feb
+  cs_show();
+  if (sub_hint) lv_label_set_text(sub_hint, "");
+}
+static void cs_save_cb(lv_event_t *e) {
+  bool ok = clock_set_local(cs_f[2], cs_f[1], cs_f[0], cs_f[3], cs_f[4]);
+  if (sub_hint) lv_label_set_text(sub_hint, ok ? "Saved. Clock keeps time without Wi-Fi" : "Could not set the time");
+}
+static void cs_col(int f, int x, int y, const char *cap, int w) {
+  lv_obj_t *l = ui_label(sub, &lv_font_montserrat_12, C_GREY, 0, cap); lv_obj_align(l, LV_ALIGN_TOP_MID, x, y);
+  for (int k = 0; k < 2; k++) {   // k 0 = +, 1 = -
+    lv_obj_t *b = ui_btn(sub, w, 26, k ? LV_SYMBOL_MINUS : LV_SYMBOL_PLUS, NULL);
+    lv_obj_align(b, LV_ALIGN_TOP_MID, x, y + (k ? 62 : 14));
+    lv_obj_add_event_cb(b, cs_step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(f * 2 + k));
+    lv_obj_add_event_cb(b, cs_step_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)(f * 2 + k));   // hold to run
+  }
+  cs_lbl[f] = ui_label(sub, &lv_font_montserrat_16, C_TEXT, 0, ""); lv_obj_align(cs_lbl[f], LV_ALIGN_TOP_MID, x, y + 41);
+}
+static void cs_build() {
+  time_t tn = time(nullptr); struct tm tl;
+  if (tn > (time_t)EPOCH_2026) localtime_r(&tn, &tl); else { tl = {}; tl.tm_year = 126; tl.tm_mon = 0; tl.tm_mday = 1; }
+  cs_f[0] = tl.tm_mday; cs_f[1] = tl.tm_mon + 1; cs_f[2] = tl.tm_year + 1900; cs_f[3] = tl.tm_hour; cs_f[4] = tl.tm_min;
+  cs_col(0, -82, 66, "Day", 60); cs_col(1, 0, 66, "Month", 60); cs_col(2, 82, 66, "Year", 60);
+  cs_col(3, -42, 158, "Hour", 60); cs_col(4, 42, 158, "Min", 60);
+  cs_show();
+  lv_obj_t *t = ui_btn(sub, 130, 32, "Set time", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 252); lv_obj_add_event_cb(t, cs_save_cb, LV_EVENT_CLICKED, NULL);
+  sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 220, ""); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 290);
+}
+
 static void sub_refresh() {   // 1 Hz live values
   if (!sub) return;
   char b[64];
@@ -252,6 +297,9 @@ static void sub_open(int kind) {
       sub_lbl = ui_label(sub, &lv_font_montserrat_14, C_TEXT, 0, b); lv_obj_align(sub_lbl, LV_ALIGN_TOP_MID, 80, 92);
       sub_slider = mk_slider(128, 10, 100, g_bright);
       lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_VALUE_CHANGED, NULL); lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_RELEASED, NULL);
+      break;
+    case SET_CLOCK:
+      cs_build();
       break;
     case SET_STORAGE:
       kv_row(0, "Using"); kv_row(1, "Free"); kv_row(2, "Rec. time"); kv_row(3, "Recordings");

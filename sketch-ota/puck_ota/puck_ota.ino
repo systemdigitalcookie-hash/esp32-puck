@@ -102,6 +102,9 @@ static bool rtc_read_epoch(time_t *out) {
   if (e < (time_t)EPOCH_2026) return false;
   *out = e; return true;
 }
+static void rtc_init_ctrl() {   // v20: same as Waveshare's demo: oscillator running, 24 h mode, 12.5 pF crystal load (keeps better time than the 7 pF default)
+  Wire.beginTransmission(RTC_ADDR); Wire.write(0x00); Wire.write(0x01); Wire.endTransmission(true);
+}
 static void rtc_write_epoch(time_t e) {
   ensure_tz();
   struct tm t; localtime_r(&e, &t);
@@ -111,20 +114,30 @@ static void rtc_write_epoch(time_t e) {
   Wire.endTransmission(true);
 }
 static const char *time_src = "none";
+// v20: set date+time by hand (Settings > Date & time): local Kuala Lumpur time -> system clock and clock chip
+static bool clock_set_local(int y, int mo, int d, int h, int mi) {
+  ensure_tz();
+  struct tm t = {}; t.tm_year = y - 1900; t.tm_mon = mo - 1; t.tm_mday = d; t.tm_hour = h; t.tm_min = mi; t.tm_sec = 0; t.tm_isdst = 0;
+  time_t e = mktime(&t);
+  if (e < (time_t)EPOCH_2026) return false;
+  struct timeval tvv = { e, 0 }; settimeofday(&tvv, NULL);
+  rtc_write_epoch(e); time_src = "set by hand";
+  return true;
+}
 #include "power.h"   // v19: real battery level (BQ27220 gauge, 500 mAh profile), deep sleep, auto sleep
 
 static void time_tick() {
   ensure_tz();
   time_t now = time(nullptr);
   if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED && now > (time_t)EPOCH_2026) {
-    rtc_write_epoch(now); time_src = "NTP synced";
+    rtc_write_epoch(now); time_src = "Wi-Fi time";
   }
   char tb[16], db[40], sb[48];
   if (now > (time_t)EPOCH_2026) {
     struct tm t; localtime_r(&now, &t);
     strftime(tb, sizeof tb, "%H:%M", &t); strftime(db, sizeof db, "%a, %d %b %Y", &t);
-    snprintf(sb, sizeof sb, "Kuala Lumpur");
-  } else { strcpy(tb, "--:--"); strcpy(db, ""); strcpy(sb, "Needs Wi-Fi once"); }
+    snprintf(sb, sizeof sb, "Kuala Lumpur%s%s", strcmp(time_src, "none") ? " - " : "", strcmp(time_src, "none") ? time_src : "");
+  } else { strcpy(tb, "--:--"); strcpy(db, "Not set"); strcpy(sb, "Settings > Date & time"); }
   ui_set_text(lbl_clock, tb); ui_set_text(lbl_date, db); ui_set_text(lbl_tsrc, sb);   // v16: no redraw when unchanged
   { char bb[32]; bat_icon_text(bb, sizeof bb); ui_set_text(lbl_bat, bb);   // v19
     lv_obj_set_style_text_color(lbl_bat, lv_color_hex(g_bat.present && !g_bat.charging && g_bat.pct <= 15 ? C_RED : C_GREY), 0); }
@@ -213,7 +226,8 @@ void setup() {
   build_ui();
   settings_load();   // volume, mic gain, brightness from NVS (before rec_init so the gain applies)
   ensure_tz();
-  time_t e; if (rtc_read_epoch(&e)) { struct timeval tvv = { e, 0 }; settimeofday(&tvv, NULL); time_src = "from RTC (offline)"; }
+  rtc_init_ctrl();
+  time_t e; if (rtc_read_epoch(&e)) { struct timeval tvv = { e, 0 }; settimeofday(&tvv, NULL); time_src = "clock chip"; }   // every boot incl. deep-sleep wake
   rec_init();
   sb_init();
   pw_load();
