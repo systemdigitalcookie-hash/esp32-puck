@@ -6,6 +6,7 @@
 // Included from puck_ota.ino after notion_sync.h (needs WebServer, rec_fs, rec_delete, mus, fs_req / fs_on declared in the sketch).
 #pragma once
 #include "SD_MMC.h"
+#include <errno.h>
 
 static WebServer *fs_ws = NULL;
 static char fs_code[8] = "";
@@ -30,7 +31,7 @@ input{font:inherit;font-size:20px;padding:6px;width:9em;letter-spacing:3px}</sty
 <div id=M hidden><p class=g id=fr></p><h3>Music</h3><div id=drop>Drop MP3 / WAV files here or <button onclick="f.click()">Choose files</button><input type=file id=f multiple accept=".mp3,.wav" hidden></div>
 <div id=st class=g></div><div id=bar><i id=bi></i></div><div id=mu></div><h3>Recordings</h3><div id=re></div></div>
 <script>
-let C=sessionStorage.c||'',FREE=0,busy=0;const $=i=>document.getElementById(i);
+let C=sessionStorage.c||'',FREE=0,busy=0,up_p=0;const $=i=>document.getElementById(i);
 function sz(b){return b>=1e9?(b/1e9).toFixed(1)+' GB':b>=1e6?(b/1e6).toFixed(1)+' MB':Math.ceil(b/1e3)+' KB'}
 function esc(t){return t.replace(/[&<>"]/g,m=>'&#'+m.charCodeAt(0)+';')}
 async function go(){if($('c').value)C=$('c').value.trim();let r=await fetch('/ls',{headers:{'X-Code':C}});
@@ -44,8 +45,8 @@ async function del(d,b){let n=b.dataset.n;if(busy||!confirm('Delete '+n+'?'))ret
  let r=await fetch('/rm?d='+d+'&n='+encodeURIComponent(n),{method:'POST',headers:{'X-Code':C}});if(r.status!=200)alert(await r.text());go()}
 function up1(fl){return new Promise(ok=>{let x=new XMLHttpRequest();x.open('POST','/up');x.setRequestHeader('X-Code',C);
  x.setRequestHeader('X-Name',encodeURIComponent(fl.name));x.setRequestHeader('X-Size',fl.size);x.setRequestHeader('Content-Type','application/octet-stream');
- let t0=Date.now();x.upload.onprogress=e=>{let p=e.loaded/fl.size;$('bi').style.width=(p*100)+'%';let s=e.loaded/Math.max(1,Date.now()-t0)/1e3;
- $('st').textContent=fl.name+'  '+Math.round(p*100)+'%  '+s.toFixed(2)+' MB/s'};x.onload=()=>ok(x.status==200?'':x.responseText);x.onerror=()=>ok('connection lost');x.send(fl)})}
+ let t0=Date.now();x.upload.onprogress=e=>{let p=up_p=e.loaded/fl.size;$('bi').style.width=(p*100)+'%';let s=e.loaded/Math.max(1,Date.now()-t0)/1e3;
+ $('st').textContent=fl.name+'  '+Math.round(p*100)+'%  '+s.toFixed(2)+' MB/s'};x.onload=()=>ok(x.status==200?'':('HTTP '+x.status+' '+(x.responseText||x.statusText||'(no text from the puck)')));x.onerror=()=>ok('connection lost before the puck replied (sent '+Math.round(up_p*100)+'%)');x.onabort=()=>ok('aborted');x.ontimeout=()=>ok('timed out');x.send(fl)})}
 async function up(fs){if(busy)return;fs=[...fs].filter(x=>/\.(mp3|wav)$/i.test(x.name));if(!fs.length){alert('Only MP3 or WAV files');return}
  let t=fs.reduce((a,x)=>a+x.size,0);if(t+2e6>FREE){alert('Not enough space on the SD card ('+sz(FREE)+' free)');return}
  busy=1;let bad=[];for(let i=0;i<fs.length;i++){$('bi').style.width=0;let e=await up1(fs[i]);if(e)bad.push(fs[i].name+': '+e)}
@@ -172,9 +173,9 @@ static void fs_rm() {
 // ---------- upload: raw body -> /music/.upload.tmp -> rename ----------
 static File fs_uf; static uint8_t *fs_ub = NULL; static size_t fs_ubn = 0, fs_ubsz = 0; static bool fs_ub_dma = false; static uint32_t fs_t0 = 0, fs_up_bytes = 0;
 static int fs_up_err = 0; static char fs_up_name[84]; static uint32_t fs_up_want = 0;
-static const char *fs_up_txt = "";
+static const char *fs_up_txt = ""; static char fs_up_msg[96];   // fs_up_msg: error text that carries numbers (sizes)
 static void fs_up_fail(int code, const char *t) {
-  if (!fs_up_err) { fs_up_err = code; fs_up_txt = t; }
+  if (!fs_up_err) { fs_up_err = code; fs_up_txt = t; Serial.printf("[fs] upload FAILED http=%d reason=\"%s\" file=%s rx=%u/%u\n", code, t, fs_up_name, (unsigned)fs_up_bytes, (unsigned)fs_up_want); }
   if (fs_uf) { fs_uf.close(); SD_MMC.remove(FS_TMP); }
   if (fs_ub) { heap_caps_free(fs_ub); fs_ub = NULL; }
   fs_cur[0] = 0;
@@ -186,7 +187,7 @@ static bool fs_up_flush() {
 static void fs_up_raw() {
   HTTPRaw &r = fs_ws->raw();
   if (r.status == RAW_START) {
-    fs_up_err = 0; fs_up_txt = ""; fs_ubn = 0; fs_rx = 0;
+    fs_up_err = 0; fs_up_txt = ""; fs_ubn = 0; fs_rx = 0; fs_up_bytes = 0; fs_up_name[0] = 0;
     int a = fs_auth(); if (a) return fs_up_fail(a, a == 403 ? "LAN only" : "Wrong code");
     String n = WebServer::urlDecode(fs_ws->header("X-Name"));
     snprintf(fs_up_name, sizeof fs_up_name, "%s", n.c_str());
@@ -208,7 +209,7 @@ static void fs_up_raw() {
     fs_t0 = millis(); fs_up_bytes = 0;
     SD_MMC.remove(FS_TMP);
     fs_uf = SD_MMC.open(FS_TMP, FILE_WRITE);
-    if (!fs_uf) return fs_up_fail(500, "Could not write to the SD card");
+    if (!fs_uf) { snprintf(fs_up_msg, sizeof fs_up_msg, "Could not write to the SD card (open failed, errno %d)", errno); return fs_up_fail(500, fs_up_msg); }
     fs_rx_total = fs_up_want; snprintf(fs_cur, sizeof fs_cur, "%s", fs_up_name);
   } else if (r.status == RAW_WRITE) {
     if (fs_up_err || !fs_uf) return;
@@ -219,23 +220,28 @@ static void fs_up_raw() {
       memcpy(fs_ub + fs_ubn, r.buf + off, k); fs_ubn += k; off += k; n -= k;
       if (fs_ubn == fs_ubsz && !fs_up_flush()) return fs_up_fail(507, "SD card write failed (full?)");
     }
-    fs_rx += r.currentSize;
+    fs_rx += r.currentSize; fs_up_bytes += r.currentSize;
   } else if (r.status == RAW_END) {
     if (fs_up_err || !fs_uf) return;
     if (!fs_up_flush()) return fs_up_fail(507, "SD card write failed (full?)");
-    uint32_t got = fs_uf.size(); fs_uf.close(); heap_caps_free(fs_ub); fs_ub = NULL;
-    { uint32_t ms = millis() - fs_t0; Serial.printf("[fs] got %s %u bytes in %u ms = %u KB/s\n", fs_up_name, (unsigned)got, (unsigned)ms, ms ? (unsigned)((uint64_t)got * 1000 / 1024 / ms) : 0); }
-    if (fs_up_want && got != fs_up_want) { SD_MMC.remove(FS_TMP); return fs_up_fail(400, "Upload incomplete"); }
+    // v42 root cause: File::size() on a file that is still open calls stat(), and FatFs only updates the directory entry (the size stat reads)
+    // on close/sync, so it returned a stale size and every upload was rejected as "Upload incomplete" after the last byte. Count the bytes we
+    // wrote ourselves, close, then re-open the finished temp file and read its real size to prove the card holds all of them.
+    fs_uf.flush(); fs_uf.close(); heap_caps_free(fs_ub); fs_ub = NULL;
+    uint32_t got = 0; { File c = SD_MMC.open(FS_TMP, FILE_READ); if (c) { got = c.size(); c.close(); } }
+    { uint32_t ms = millis() - fs_t0; Serial.printf("[fs] got %s rx=%u want=%u on-card=%u bytes in %u ms = %u KB/s\n", fs_up_name, (unsigned)fs_up_bytes, (unsigned)fs_up_want, (unsigned)got, (unsigned)ms, ms ? (unsigned)((uint64_t)fs_up_bytes * 1000 / 1024 / ms) : 0); }
+    if (fs_up_want && fs_up_bytes != fs_up_want) { SD_MMC.remove(FS_TMP); snprintf(fs_up_msg, sizeof fs_up_msg, "Upload incomplete: the puck received %u of %u bytes", (unsigned)fs_up_bytes, (unsigned)fs_up_want); return fs_up_fail(400, fs_up_msg); }
+    if (got != fs_up_bytes) { SD_MMC.remove(FS_TMP); snprintf(fs_up_msg, sizeof fs_up_msg, "SD card kept %u of %u bytes (card full or faulty?)", (unsigned)got, (unsigned)fs_up_bytes); return fs_up_fail(507, fs_up_msg); }
     char p[100]; snprintf(p, sizeof p, "/music/%s", fs_up_name);
     if (SD_MMC.exists(p)) SD_MMC.remove(p);   // same name: replace
-    if (!SD_MMC.rename(FS_TMP, p)) { SD_MMC.remove(FS_TMP); return fs_up_fail(500, "Could not save the file"); }
+    if (!SD_MMC.rename(FS_TMP, p)) { int er = errno; SD_MMC.remove(FS_TMP); snprintf(fs_up_msg, sizeof fs_up_msg, "Could not save the file (rename failed, errno %d)", er); return fs_up_fail(500, fs_up_msg); }
     fs_music_changed = true; fs_cur[0] = 0; snprintf(fs_msg, sizeof fs_msg, "Got %s", fs_up_name);
   } else {   // RAW_ABORTED
     fs_up_fail(400, "Upload interrupted");
   }
 }
 static void fs_up_done() {
-  if (fs_uf || fs_ub) fs_up_fail(400, "Upload incomplete");   // connection ended without RAW_END
+  if (fs_uf || fs_ub) fs_up_fail(400, "Upload incomplete: the connection ended before the whole file arrived");   // connection ended without RAW_END
   if (fs_up_err) fs_ws->send(fs_up_err, "text/plain", fs_up_txt);
   else fs_ws->send(200, "text/plain", "ok");
 }
