@@ -286,7 +286,7 @@ void sudoku_open(lv_obj_t *parent, void (*on_exit)(void)) {
   // ---- win ----
   sdk_p_win = sdk_panel(sudoku_root);
   ui_label(sdk_p_win, &lv_font_montserrat_20, C_TEXT, 0, "Solved!"); lv_obj_align(lv_obj_get_child(sdk_p_win, -1), LV_ALIGN_TOP_MID, 0, 50);
-  sdk_w_time = ui_label(sdk_p_win, &lv_font_montserrat_48, C_TEXT, 0, "00:00"); lv_obj_align(sdk_w_time, LV_ALIGN_TOP_MID, 0, 90);
+  sdk_w_time = ui_label(sdk_p_win, &font_m48, C_TEXT, 0, "00:00"); lv_obj_align(sdk_w_time, LV_ALIGN_TOP_MID, 0, 90);
   sdk_w_new = ui_label(sdk_p_win, &lv_font_montserrat_14, C_RED, 0, "New best!"); lv_obj_align(sdk_w_new, LV_ALIGN_TOP_MID, 0, 152);
   sdk_w_best = ui_label(sdk_p_win, &lv_font_montserrat_14, C_GREY, 0, ""); lv_obj_align(sdk_w_best, LV_ALIGN_TOP_MID, 0, 176);
   lv_obj_t *np = ui_btn(sdk_p_win, 150, 40, "New puzzle", NULL); lv_obj_align(np, LV_ALIGN_TOP_MID, 0, 206);

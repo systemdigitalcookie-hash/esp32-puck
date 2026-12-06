@@ -13,6 +13,6 @@ if [ ! -f $W/lv.a ]; then
   ar rcs $W/lv.a "${objs[@]}"
 fi
 S=${1:-lemon}; shift || true
-FONTS=""; [ "$S" = apps ] && for f in $P/font_*.c; do o=$W/o/$(basename ${f%.c}).o; [ -f $o -a $o -nt $f ] || gcc $CF -DLV_LVGL_H_INCLUDE_SIMPLE -c $f -o $o; FONTS="$FONTS $o"; done
+FONTS=""; for f in $P/font_*.c; do o=$W/o/$(basename ${f%.c}).o; [ -f $o -a $o -nt $f ] || gcc $CF -DLV_LVGL_H_INCLUDE_SIMPLE -c $f -o $o; FONTS="$FONTS $o"; done
 g++ $CF -std=gnu++17 -I $P -DLV_LVGL_H_INCLUDE_SIMPLE sim_$S.cpp memcap.c $FONTS $W/lv.a -o $W/sim_$S
 SIM_OUT=$W/out ASAN_OPTIONS=detect_leaks=0 ./$W/sim_$S "$@"

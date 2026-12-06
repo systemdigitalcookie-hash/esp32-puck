@@ -773,7 +773,7 @@ static void lu_build_report(lv_obj_t *p) {
   lu_rp_rib = gm_box(p, 108, 18, 144, 26, 0xF6C428, 6, 1, 0xC88C14); lu_rp_rib_l = lu_lbl(lu_rp_rib, &lv_font_montserrat_14, C_TEXT, ""); lv_obj_center(lu_rp_rib_l);
   lu_rp_star[0] = lu_img(p, &lsp_i_star26, 127, 54); lu_rp_star[1] = lu_img(p, &lsp_i_star34, 163, 48); lu_rp_star[2] = lu_img(p, &lsp_i_star26, 207, 54);
   lu_img(p, &lsp_i_coin16, 70, 74); lu_img(p, &lsp_i_coin16, 276, 70); lu_img(p, &lsp_i_coin14, 62, 104); lu_img(p, &lsp_i_coin14, 286, 104);
-  lu_rp_profit = lu_txt(p, &lv_font_montserrat_28, 0x248C54, 0, 82, ""); lu_rp_sub = lu_txt(p, &lv_font_montserrat_12, C_GREY, 250, 114, "");
+  lu_rp_profit = lu_txt(p, &font_m28, 0x248C54, 0, 82, ""); lu_rp_sub = lu_txt(p, &lv_font_montserrat_12, C_GREY, 250, 114, "");
   { lv_obj_t *l = lu_lbl(p, &lv_font_montserrat_12, C_GREY, "Sales by hour"); lv_obj_set_pos(l, 74, 130); lu_rp_cups = lu_lbl(p, &lv_font_montserrat_12, C_TEXT, ""); lv_obj_align(lu_rp_cups, LV_ALIGN_TOP_RIGHT, -74, 130); }
   for (int i = 0; i < LM_HOURS; i++) { lu_rp_bar[i] = gm_box(p, 74 + i * 18, 167, 14, 3, 0xFAE282, 3, 0, 0xD69614); }
   gm_box(p, 72, 170, 218, 1, C_LINE, 0, 0, 0);

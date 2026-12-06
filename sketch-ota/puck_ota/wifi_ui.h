@@ -109,7 +109,7 @@ static void wk_open(const char *ssid, bool need_pass, const char *saved_pass) {
   wk_spin = lv_spinner_create(wk_busy, 1000, 60); lv_obj_set_size(wk_spin, 50, 50); lv_obj_align(wk_spin, LV_ALIGN_TOP_MID, 0, 104);
   lv_obj_set_style_arc_color(wk_spin, lv_color_hex(C_DIV), LV_PART_MAIN); lv_obj_set_style_arc_width(wk_spin, 4, LV_PART_MAIN);
   lv_obj_set_style_arc_color(wk_spin, lv_color_hex(C_TEXT), LV_PART_INDICATOR); lv_obj_set_style_arc_width(wk_spin, 4, LV_PART_INDICATOR);
-  wk_res_icon = ui_label(wk_busy, &lv_font_montserrat_28, C_TEXT, 0, LV_SYMBOL_OK); lv_obj_align(wk_res_icon, LV_ALIGN_TOP_MID, 0, 112);
+  wk_res_icon = ui_label(wk_busy, &font_m28, C_TEXT, 0, LV_SYMBOL_OK); lv_obj_align(wk_res_icon, LV_ALIGN_TOP_MID, 0, 112);
   wk_res = ui_label(wk_busy, &lv_font_montserrat_14, C_TEXT, 240, ""); lv_obj_align(wk_res, LV_ALIGN_TOP_MID, 0, 172);
   wk_ok = ui_btn(wk_busy, 96, 36, "OK", NULL); lv_obj_align(wk_ok, LV_ALIGN_TOP_MID, 0, 240);
   lv_obj_add_event_cb(wk_ok, wk_ok_cb, LV_EVENT_CLICKED, NULL);

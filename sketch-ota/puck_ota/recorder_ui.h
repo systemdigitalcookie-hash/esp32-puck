@@ -213,6 +213,7 @@ static void refresh_list() {
 static void ru_build(lv_obj_t *t0) {
   lv_obj_clear_flag(t0, LV_OBJ_FLAG_SCROLLABLE);
   // READY (v24): Nosey (animated headset character) is the record button, a small Record pill below, recent list underneath
+  hs_init();   // v46: unpack Nosey frame 0 (no-op with an old raw headset_img.h)
   rp_ready = ru_panel(t0);
   int list_y = 151;
 #ifdef HAVE_HEADSET
@@ -262,7 +263,7 @@ static void ru_build(lv_obj_t *t0) {
 #ifdef HAVE_HEADSET
   r_hs = lv_img_create(rp_rec); lv_img_set_src(r_hs, &headset_frames[0]); lv_obj_align(r_hs, LV_ALIGN_TOP_MID, 0, 52);
 #endif
-  r_timer = ui_label(rp_rec, &lv_font_montserrat_48, C_TEXT, 0, "00:00"); lv_obj_align(r_timer, LV_ALIGN_TOP_MID, 0, 198);
+  r_timer = ui_label(rp_rec, &font_m48, C_TEXT, 0, "00:00"); lv_obj_align(r_timer, LV_ALIGN_TOP_MID, 0, 198);
   r_bar = lv_bar_create(rp_rec); lv_obj_set_size(r_bar, 140, 4); lv_obj_align(r_bar, LV_ALIGN_TOP_MID, 0, 256);
   lv_bar_set_range(r_bar, 0, 100);
   lv_obj_set_style_bg_color(r_bar, lv_color_hex(C_DIV), LV_PART_MAIN); lv_obj_set_style_bg_opa(r_bar, LV_OPA_COVER, LV_PART_MAIN);
@@ -293,7 +294,7 @@ static void ru_build(lv_obj_t *t0) {
 
   // ERROR
   rp_err = ru_panel(t0);
-  lv_obj_t *wi = ui_label(rp_err, &lv_font_montserrat_28, C_RED, 0, LV_SYMBOL_WARNING); lv_obj_align(wi, LV_ALIGN_TOP_MID, 0, 98);
+  lv_obj_t *wi = ui_label(rp_err, &font_m28, C_RED, 0, LV_SYMBOL_WARNING); lv_obj_align(wi, LV_ALIGN_TOP_MID, 0, 98);
   r_err_lbl = ui_label(rp_err, &lv_font_montserrat_14, C_RED, 230, ""); lv_obj_align(r_err_lbl, LV_ALIGN_TOP_MID, 0, 146);
   lv_obj_t *rt = ui_btn(rp_err, 96, 38, "Retry", NULL); lv_obj_align(rt, LV_ALIGN_TOP_MID, -54, 226);
   lv_obj_add_event_cb(rt, ru_retry_cb, LV_EVENT_CLICKED, NULL);
@@ -315,6 +316,17 @@ static void ru_tick(uint32_t now) {
     if (!strcmp(rec.msg, "saved") || ru_sd_fb) { ru_saved_secs = rec.secs; ru_set(RU_SAVED); }
     else ru_error(rec.msg);
   }
+#ifdef HAVE_HEADSET
+  // v46: full Nosey frame set lives in PSRAM only while the Recorder page is on screen (settled) or a recording runs
+  {
+    bool on_page = ui_settled && lv_tileview_get_tile_act(tv) == lv_obj_get_parent(rp_ready);
+    if (hs_tick(now, on_page || ru == RU_REC || ru == RU_PAUSED || ru == RU_SAVING)) {
+      if (!hs_all_loaded()) ru_hs_f = 0;
+      if (r_hs) lv_img_set_src(r_hs, &headset_frames[ru_hs_f]);
+      if (r_hs_idle) lv_img_set_src(r_hs_idle, &headset_frames[ru_hs_f]);
+    }
+  }
+#endif
   uint32_t el = now - ru_t0;
   switch (ru) {
     case RU_REC: case RU_PAUSED: {

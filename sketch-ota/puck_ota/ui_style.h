@@ -1,5 +1,8 @@
 // Notion-inspired minimal palette + shared styles (v7)
 #pragma once
+// v46: subset Montserrat (lv_font_conv, same source fonts and options as LVGL's built-ins; see tools_fonts.sh)
+LV_FONT_DECLARE(font_m48)   // 48 px: 0-9 : - space (clock, timers, volume)
+LV_FONT_DECLARE(font_m28)   // 28 px: 0-9 $ + , - . space + OK / PLAY / PAUSE / WARNING symbols
 #define C_BG     0xFFFFFF   // page background
 #define C_SURF   0xF7F6F3   // subtle surface (pressed / list hover)
 #define C_TEXT   0x37352F   // primary text

@@ -8,7 +8,9 @@ export PATH="$PWD/bin:$PATH"
 REPO_SLUG=$(git remote get-url origin | sed -E 's#.*github.com[:/]##; s#\.git$##')
 SK=sketch-ota/puck_ota
 WS_COMMIT=5a98b8da1948340c07032a408ac0d93c47ca558f
-# Partition layout comes from $SK/partitions.csv (6 MB + 6 MB apps, 3.9 MB ffat); app3M_fat9M_16MB here only keeps the 3 MB size guard.
+# Partition layout comes from $SK/partitions.csv (6 MB + 6 MB apps, 3.9 MB ffat). v46: size guard raised from 3 MB to the real
+# 6 MB app slot (upload.maximum_size below + the assert). Old-layout (<=v23 table, 3 MB slot) pucks refuse a bigger image over OTA
+# ("Too big for this flash layout") and need one USB flash of merged.bin.
 FQBN="esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=cdc,FlashMode=qio,USBMode=hwcdc"
 
 # Waveshare's bundled libraries (lvgl etc.), pinned
@@ -23,7 +25,7 @@ NEW=${1:-$((CUR+1))}
 echo "#define FW_VERSION $NEW" > $SK/version.h
 echo "Building v$NEW"
 rm -rf build-ota
-arduino-cli compile --fqbn "$FQBN" --build-property "compiler.optimization_flags=-O2" --libraries repo/examples/Arduino-V3.2.0/libraries --output-dir build-ota $SK
+arduino-cli compile --fqbn "$FQBN" --build-property "compiler.optimization_flags=-O2" --build-property "upload.maximum_size=6291456" --libraries repo/examples/Arduino-V3.2.0/libraries --output-dir build-ota $SK
 
 mkdir -p dist; rm -f dist/*
 cp build-ota/puck_ota.ino.bin dist/firmware.bin          # app-only, used by OTA
@@ -40,7 +42,7 @@ t = subprocess.run([sys.executable, gen, 'build-ota/pt_check.bin'], capture_outp
 print(t)
 assert 'app0,app,ota_0,0x10000,6M' in t and 'ffat,data,fat,0xc10000' in t, 'wrong partition table in merged.bin'
 assert d[0x10000:0x10000 + len(a)] == a, 'app not at 0x10000'
-assert len(a) <= 0x300000, 'firmware over 3 MB (would not fit an old-layout puck)'
+assert len(a) <= 0x600000, 'firmware over the 6 MB app slot'
 PY
 
 git add -A && git commit -m "Release v$NEW" || true

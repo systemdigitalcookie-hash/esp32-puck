@@ -15,6 +15,7 @@
 #include "headset_img.h"   // personal asset (gitignored): animated headset character, LVGL indexed 2-bit frames
 #define HAVE_HEADSET 1
 #endif
+#include "headset_anim.h"   // v46: packed Nosey frames (ROM inflate into PSRAM while the Recorder page is open)
 #include "ui_style.h"
 
 #include "version.h"
@@ -265,7 +266,7 @@ static void build_ui() {
   ru_build(t0);
 
   // ---------- page 1: clock (home) ----------
-  lbl_clock = ui_label(t1, &lv_font_montserrat_48, C_TEXT, 260, "--:--");
+  lbl_clock = ui_label(t1, &font_m48, C_TEXT, 260, "--:--");
   lv_obj_align(lbl_clock, LV_ALIGN_TOP_MID, 0, 122);
   lbl_date = ui_label(t1, &lv_font_montserrat_16, C_TEXT, 260, "");
   lv_obj_align(lbl_date, LV_ALIGN_TOP_MID, 0, 186);

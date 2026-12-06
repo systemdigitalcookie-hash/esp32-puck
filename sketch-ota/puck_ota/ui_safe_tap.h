@@ -23,7 +23,20 @@ static bool ui_st_visible(lv_obj_t *o) { for (; o; o = lv_obj_get_parent(o)) if 
 static bool ui_st_tappable(lv_obj_t *o) {
   if (!lv_obj_has_flag(o, LV_OBJ_FLAG_CLICKABLE) || lv_obj_has_flag(o, UI_EDGE_GESTURE) || lv_obj_has_state(o, LV_STATE_DISABLED)) return false;
   if (o->spec_attr && o->spec_attr->event_dsc_cnt > 0) return true;
-  static const lv_obj_class_t *const inputs[] = {&lv_btn_class, &lv_slider_class, &lv_switch_class, &lv_checkbox_class, &lv_dropdown_class, &lv_roller_class, &lv_textarea_class, &lv_btnmatrix_class};
+  static const lv_obj_class_t *const inputs[] = {&lv_btn_class, &lv_slider_class, &lv_textarea_class, &lv_btnmatrix_class,
+#if LV_USE_SWITCH
+    &lv_switch_class,
+#endif
+#if LV_USE_CHECKBOX
+    &lv_checkbox_class,
+#endif
+#if LV_USE_DROPDOWN
+    &lv_dropdown_class,
+#endif
+#if LV_USE_ROLLER
+    &lv_roller_class,
+#endif
+  };   // v46: widgets switched off in lv_conf.h can't exist, so they're left out
   for (unsigned i = 0; i < sizeof inputs / sizeof inputs[0]; i++) if (lv_obj_check_type(o, inputs[i])) return true;
   return false;
 }

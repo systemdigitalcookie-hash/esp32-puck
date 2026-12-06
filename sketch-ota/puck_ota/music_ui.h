@@ -113,7 +113,7 @@ static void mu_vol_open() {
   if (mu_ov) return;
   mu_overlay_open("Volume", mu_vol_gesture_cb); mu_ov_kind = 2;
   char b[8]; snprintf(b, sizeof b, "%d", (int)mus.vol);
-  mu_vol_lbl = ui_label(mu_ov, &lv_font_montserrat_48, C_TEXT, 0, b); lv_obj_align(mu_vol_lbl, LV_ALIGN_TOP_MID, 0, 110);
+  mu_vol_lbl = ui_label(mu_ov, &font_m48, C_TEXT, 0, b); lv_obj_align(mu_vol_lbl, LV_ALIGN_TOP_MID, 0, 110);
   lv_obj_t *s = lv_slider_create(mu_ov);
   lv_obj_set_size(s, 210, 6); lv_obj_align(s, LV_ALIGN_TOP_MID, 0, 214);
   lv_slider_set_range(s, 0, 100); lv_slider_set_value(s, mus.vol, LV_ANIM_OFF);
@@ -168,7 +168,7 @@ static void mu_build(lv_obj_t *t) {
   mu_t_pos = ui_label(t, &lv_font_montserrat_12, C_GREY, 60, "0:00"); lv_obj_set_style_text_align(mu_t_pos, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(mu_t_pos, LV_ALIGN_TOP_MID, -80, 140);
   mu_t_dur = ui_label(t, &lv_font_montserrat_12, C_GREY, 60, "--:--"); lv_obj_set_style_text_align(mu_t_dur, LV_TEXT_ALIGN_RIGHT, 0); lv_obj_align(mu_t_dur, LV_ALIGN_TOP_MID, 80, 140);
   mu_ctl[0] = mu_icon(t, 52, 52, LV_SYMBOL_PREV, &lv_font_montserrat_20, false, mu_prev_cb); lv_obj_align(mu_ctl[0], LV_ALIGN_TOP_MID, -80, 172);
-  mu_ctl[1] = mu_icon(t, 68, 68, LV_SYMBOL_PLAY, &lv_font_montserrat_28, true, mu_play_cb, &mu_play_lbl); lv_obj_align(mu_ctl[1], LV_ALIGN_TOP_MID, 0, 164);
+  mu_ctl[1] = mu_icon(t, 68, 68, LV_SYMBOL_PLAY, &font_m28, true, mu_play_cb, &mu_play_lbl); lv_obj_align(mu_ctl[1], LV_ALIGN_TOP_MID, 0, 164);
   mu_ctl[2] = mu_icon(t, 52, 52, LV_SYMBOL_NEXT, &lv_font_montserrat_20, false, mu_next_cb); lv_obj_align(mu_ctl[2], LV_ALIGN_TOP_MID, 80, 172);
   mu_shuf = mu_icon(t, 50, 38, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_16, false, mu_shuf_cb); lv_obj_align(mu_shuf, LV_ALIGN_TOP_MID, -90, 254);
   mu_rep = mu_icon(t, 50, 38, LV_SYMBOL_LOOP, &lv_font_montserrat_16, false, mu_rep_cb, &mu_rep_lbl); lv_obj_align(mu_rep, LV_ALIGN_TOP_MID, -30, 254);
