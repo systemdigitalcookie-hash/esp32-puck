@@ -367,23 +367,49 @@ static void writer_task(void *) {
   // finalize (runs here, never on the UI task); each stage is shown on screen so a stall can be located
   put_msg("saving: header");
   bool hdr_ok = rewrite_header(data_bytes, true);
+  // v38: size of the file as the still-open WRITE handle sees it (no path lookup): this is the truth if the reopen below cannot find it
+  uint32_t hsz = 0;
+  wf.flush();                                   // fflush + fsync before closing
+  if (wf.seek(0, SeekEnd)) hsz = (uint32_t)wf.position();
   put_msg("saving: close");
   wf.close();
   put_msg("saving: check");
-  uint32_t expect = data_bytes + 44, sz = 0; bool riff = false;
-  errno = 0;
-  File chk = wstore->open(cur_path, FILE_READ);
-  if (!chk) fail("check: reopen %s, errno %d", cur_path + 5, errno);
-  else {
+  uint32_t expect = data_bytes + 44, sz = 0; bool riff = false, listed_only = false;
+  // v38: the verification reopen is by path (stat + fopen). Seen on the puck: it failed with ENOENT (errno 2) right after a good write
+  // + close ("check reopen rec_0002.wav errno 2"). Retry (the first stat after a close can miss on a busy SD bus), and if it still
+  // fails look for the file in the /rec directory listing before calling the save failed. The errno is kept in the message.
+  int ropen_errno = 0; int ntry = 0;
+  File chk;
+  for (; ntry < 3; ntry++) {
+    if (ntry) vTaskDelay(pdMS_TO_TICKS(150));
+    errno = 0;
+    chk = wstore->open(cur_path, FILE_READ);
+    if (chk) break;
+    ropen_errno = errno;
+    Serial.printf("[rec] reopen %s try %d failed, errno %d\n", cur_path, ntry + 1, ropen_errno);
+  }
+  if (!chk) {
+    uint32_t lsz = 0; int nfiles = 0; bool listed = false;
+    { File d = wstore->open("/rec");
+      if (d && d.isDirectory()) {
+        File f = d.openNextFile();
+        while (f) { nfiles++; if (!f.isDirectory() && !strcasecmp(f.name(), cur_path + 5)) { listed = true; lsz = (uint32_t)f.size(); } f = d.openNextFile(); }
+      } }
+    { char m[64]; rec_mem_text(m, sizeof m);
+      Serial.printf("[rec] reopen diag: path %s fs %s sd_ok %d listed %d listsz %lu handlesz %lu files %d exists %d (%s)\n", cur_path,
+                    wstore == &SD_MMC ? "SD" : "FFat", (int)sd_ok, (int)listed, (unsigned long)lsz, (unsigned long)hsz, nfiles, (int)wstore->exists(cur_path), m); }
+    if (listed && lsz > 44) { listed_only = true; sz = lsz; riff = hdr_ok; }   // file is there, only the by-path open misses it
+    else fail("check: reopen %s, errno %d (%s)", cur_path + 5, ropen_errno, listed ? "empty" : "not in /rec");
+  } else {
     sz = chk.size(); uint8_t h[12] = {0};
     riff = chk.read(h, 12) == 12 && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4);
     chk.close();
   }
-  Serial.printf("[rec] save %s: expected %lu B, file %lu B, header %s, riff %d, werr %d\n", cur_path,
-                (unsigned long)expect, (unsigned long)sz, hdr_ok ? "ok" : "FAILED", riff, werr);
-  bool kept = chk && sz > 44;
+  Serial.printf("[rec] save %s: expected %lu B, file %lu B (handle %lu B), header %s, riff %d, werr %d, reopen tries %d%s\n", cur_path,
+                (unsigned long)expect, (unsigned long)sz, (unsigned long)hsz, hdr_ok ? "ok" : "FAILED", riff, werr, ntry + 1, listed_only ? " LISTING ONLY" : "");
+  bool kept = (chk || listed_only) && sz > 44;
   // the file is the truth: if it holds audio but the header disagrees (or never got written), repair the header in place
-  if (kept && (!hdr_ok || !riff || sz != expect)) {
+  if (kept && !listed_only && (!hdr_ok || !riff || sz != expect)) {
     uint32_t dl = (sz - 44) & ~1u;
     File fx = wstore->open(cur_path, "r+");
     uint8_t h[44]; wav_header(h, dl);
@@ -393,7 +419,7 @@ static void writer_task(void *) {
     if (!fixed) fail("header repair (expected %lu B, file %lu B)", (unsigned long)expect, (unsigned long)sz);
     else if (!werr) fail_step[0] = 0;   // size/header mismatch only: file is valid now, not a failure
   }
-  if (chk && sz <= 44 && data_bytes > 0) fail("check: file %lu B, expected %lu B", (unsigned long)sz, (unsigned long)expect);
+  if ((chk || listed_only) && sz <= 44 && data_bytes > 0) fail("check: file %lu B, expected %lu B", (unsigned long)sz, (unsigned long)expect);
   int c, m; scan_files(&c, &m, rec.last);
   rec.count = c;
   if (!fail_step[0]) put_msg(sd_fellback ? "Saved to internal (SD error)" : "saved");
