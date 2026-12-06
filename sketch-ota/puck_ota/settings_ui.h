@@ -255,7 +255,7 @@ static void sub_refresh() {   // 1 Hz live values
     ui_set_text(sub_val[3], b);
     { uint64_t cs, tot, fr;   // v34: explicit SD card row
       if (rec_sd_info(&cs, &tot, &fr)) {
-        if (tot) { fmt_mb(f, sizeof f, fr); fmt_mb(t, sizeof t, tot); snprintf(b, sizeof b, "OK, %s free of %s", f, t); }
+        if (tot) { fmt_mb(f, sizeof f, fr); fmt_mb(t, sizeof t, tot); snprintf(b, sizeof b, "OK %s, %s free of %s", rec_sd_mode(), f, t); }
         else { char e[48]; rec_sd_fs_text(e, sizeof e); fmt_mb(t, sizeof t, cs); snprintf(b, sizeof b, "%s card, %s", t, e[0] ? e : "size unreadable - check card on a PC"); }   // v35
       }
       else snprintf(b, sizeof b, "%s", rec.sd[0] ? rec.sd : "not checked yet");

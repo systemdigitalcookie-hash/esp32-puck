@@ -17,7 +17,7 @@ static volatile uint32_t fs_rx = 0, fs_rx_total = 0;
 static char fs_msg[48] = "";                           // UI: last result ("Got song.mp3", "Deleted ...")
 static wifi_ps_type_t fs_ps_saved = WIFI_PS_MIN_MODEM;
 #define FS_IDLE_MS 600000u
-#define FS_BUF 32768
+#define FS_BUF 32768   // PSRAM fallback only; v38 prefers a 16/8/4 KB internal DMA-capable buffer (see fs_up_raw)
 #define FS_TMP "/music/.upload.tmp"
 
 static const char FS_PAGE[] PROGMEM = R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Puck files</title>
@@ -135,9 +135,20 @@ static void fs_dl() {
   if (!fsys) return fs_ws->send(400, "text/plain", "Bad file");
   File f = fsys->open(p, FILE_READ); if (!f || f.isDirectory()) return fs_ws->send(404, "text/plain", "Not found");
   snprintf(fs_cur, sizeof fs_cur, "Sending %s", nm.c_str());
+  // v38: own send loop. The core's streamFile() copies 1360 bytes at a time (one select() + send() each); here 8-16 KB per read/send.
+  size_t total = f.size(), cap = 16384;
+  uint8_t *b = (uint8_t *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM); if (!b) { cap = 4096; b = (uint8_t *)malloc(cap); }
+  if (!b) { f.close(); fs_cur[0] = 0; return fs_ws->send(500, "text/plain", "Out of memory"); }
   fs_ws->sendHeader("Cache-Control", "no-store");
-  fs_ws->streamFile(f, "application/octet-stream");
-  f.close(); fs_cur[0] = 0; fs_last = millis();
+  fs_ws->setContentLength(total); fs_ws->send(200, "application/octet-stream", "");   // header only (known length), body follows
+  NetworkClient &c = fs_ws->client(); uint32_t t0 = millis(), sent = 0;
+  while (sent < total && c.connected()) {
+    size_t n = f.read(b, min((size_t)cap, (size_t)(total - sent))); if (n == 0) break;
+    if (c.write(b, n) != n) break;
+    sent += n; fs_last = millis();
+  }
+  free(b); f.close(); fs_cur[0] = 0; fs_last = millis();
+  uint32_t ms = millis() - t0; Serial.printf("[fs] sent %s %u/%u bytes in %u ms = %u KB/s\n", nm.c_str(), (unsigned)sent, (unsigned)total, (unsigned)ms, ms ? (unsigned)((uint64_t)sent * 1000 / 1024 / ms) : 0);
 }
 
 // ---------- delete ----------
@@ -159,13 +170,13 @@ static void fs_rm() {
 }
 
 // ---------- upload: raw body -> /music/.upload.tmp -> rename ----------
-static File fs_uf; static uint8_t *fs_ub = NULL; static size_t fs_ubn = 0;
+static File fs_uf; static uint8_t *fs_ub = NULL; static size_t fs_ubn = 0, fs_ubsz = 0; static bool fs_ub_dma = false; static uint32_t fs_t0 = 0, fs_up_bytes = 0;
 static int fs_up_err = 0; static char fs_up_name[84]; static uint32_t fs_up_want = 0;
 static const char *fs_up_txt = "";
 static void fs_up_fail(int code, const char *t) {
   if (!fs_up_err) { fs_up_err = code; fs_up_txt = t; }
   if (fs_uf) { fs_uf.close(); SD_MMC.remove(FS_TMP); }
-  if (fs_ub) { free(fs_ub); fs_ub = NULL; }
+  if (fs_ub) { heap_caps_free(fs_ub); fs_ub = NULL; }
   fs_cur[0] = 0;
 }
 static bool fs_up_flush() {
@@ -186,8 +197,15 @@ static void fs_up_raw() {
     if (fs_sd_free() < (uint64_t)fs_up_want + 2000000ULL) return fs_up_fail(507, "Not enough space on the SD card");
     if (fs_is_playing(fs_up_name)) return fs_up_fail(409, "That song is playing now. Pause it first.");
     if (!SD_MMC.exists("/music")) SD_MMC.mkdir("/music");
-    fs_ub = (uint8_t *)heap_caps_malloc(FS_BUF, MALLOC_CAP_SPIRAM);
+    // v38: root cause of ~0.01 MB/s uploads: the 32 KB buffer was PSRAM. The SD host cannot DMA from PSRAM, so the IDF splits every write into
+    // single 512-byte CMD24 blocks through a bounce buffer, and each block waits for the card to finish programming. An internal, 4-byte-aligned
+    // DMA buffer lets FatFs issue one multi-block write per flush. Try 16 KB, 8 KB, 4 KB; PSRAM stays only as the last resort.
+    fs_ub = NULL; fs_ub_dma = true;
+    for (size_t sz = 16384; sz >= 4096 && !fs_ub; sz /= 2) { fs_ub = (uint8_t *)heap_caps_aligned_alloc(4, sz, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); if (fs_ub) fs_ubsz = sz; }
+    if (!fs_ub) { fs_ub_dma = false; fs_ubsz = FS_BUF; fs_ub = (uint8_t *)heap_caps_malloc(FS_BUF, MALLOC_CAP_SPIRAM); }
     if (!fs_ub) return fs_up_fail(500, "Out of memory");
+    Serial.printf("[fs] upload buffer %uK %s\n", (unsigned)(fs_ubsz / 1024), fs_ub_dma ? "internal DMA" : "PSRAM (slow SD writes)");
+    fs_t0 = millis(); fs_up_bytes = 0;
     SD_MMC.remove(FS_TMP);
     fs_uf = SD_MMC.open(FS_TMP, FILE_WRITE);
     if (!fs_uf) return fs_up_fail(500, "Could not write to the SD card");
@@ -197,15 +215,16 @@ static void fs_up_raw() {
     fs_last = millis();
     size_t n = r.currentSize, off = 0;
     while (n) {
-      size_t k = min(n, (size_t)FS_BUF - fs_ubn);
+      size_t k = min(n, fs_ubsz - fs_ubn);
       memcpy(fs_ub + fs_ubn, r.buf + off, k); fs_ubn += k; off += k; n -= k;
-      if (fs_ubn == FS_BUF && !fs_up_flush()) return fs_up_fail(507, "SD card write failed (full?)");
+      if (fs_ubn == fs_ubsz && !fs_up_flush()) return fs_up_fail(507, "SD card write failed (full?)");
     }
     fs_rx += r.currentSize;
   } else if (r.status == RAW_END) {
     if (fs_up_err || !fs_uf) return;
     if (!fs_up_flush()) return fs_up_fail(507, "SD card write failed (full?)");
-    uint32_t got = fs_uf.size(); fs_uf.close(); free(fs_ub); fs_ub = NULL;
+    uint32_t got = fs_uf.size(); fs_uf.close(); heap_caps_free(fs_ub); fs_ub = NULL;
+    { uint32_t ms = millis() - fs_t0; Serial.printf("[fs] got %s %u bytes in %u ms = %u KB/s\n", fs_up_name, (unsigned)got, (unsigned)ms, ms ? (unsigned)((uint64_t)got * 1000 / 1024 / ms) : 0); }
     if (fs_up_want && got != fs_up_want) { SD_MMC.remove(FS_TMP); return fs_up_fail(400, "Upload incomplete"); }
     char p[100]; snprintf(p, sizeof p, "/music/%s", fs_up_name);
     if (SD_MMC.exists(p)) SD_MMC.remove(p);   // same name: replace
@@ -241,7 +260,7 @@ static void fs_start() {
   fs_ws->on("/up", HTTP_POST, fs_up_done, fs_up_raw);
   fs_ws->onNotFound([]() { fs_ws->send(404, "text/plain", "not found"); });
   fs_ws->begin();
-  fs_ps_saved = WiFi.getSleep(); WiFi.setSleep(false);   // modem sleep would cut throughput to a fraction
+  fs_ps_saved = WiFi.getSleep(); WiFi.setSleep(false); if (getCpuFrequencyMhz() < 240) setCpuFrequencyMhz(240);   // modem sleep would cut throughput to a fraction
   fs_on = true;
 }
 // net task hook, every loop (10 ms while sharing)
@@ -252,6 +271,8 @@ static void fs_service() {
     else { fs_req = 0; if (r == 1) fs_start(); else fs_stop(); }
   }
   if (!fs_ws) return;
+  { static uint32_t chk = 0; uint32_t t = millis();   // v38: while sharing, keep Wi-Fi power save off and the CPU at full speed whatever else changed them
+    if (t - chk > 1000) { chk = t; if (WiFi.getSleep() != WIFI_PS_NONE) WiFi.setSleep(false); if (getCpuFrequencyMhz() < 240) setCpuFrequencyMhz(240); } }
   fs_ws->handleClient();
   uint32_t now = millis();
   if ((fs_close_at && (int32_t)(now - fs_close_at) > 0) || now - fs_last > FS_IDLE_MS || WiFi.status() != WL_CONNECTED) fs_stop();

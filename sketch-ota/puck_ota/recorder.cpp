@@ -199,6 +199,8 @@ static bool sd_selftest(int *err) {
   if (own) heap_caps_free(b);
   return ok;
 }
+static char sd_mode[16] = "";
+const char *rec_sd_mode() { return sd_mode; }   // v38: "4-bit 20 MHz" etc. of the current mount
 static bool sd_mount_try() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each must pass the write test
   struct Cfg { bool one; int khz; } cfgs[4] = { {false, 20000}, {true, 20000}, {true, 10000}, {true, 5000} };
   bool pins = SD_MMC.setPins(15, 14, 16, 17, 12, 13);
@@ -209,7 +211,7 @@ static bool sd_mount_try() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each 
     if (!SD_MMC.begin("/sdcard", c.one, false, c.khz, 10) || SD_MMC.cardType() == CARD_NONE) { SD_MMC.end(); continue; }
     card = true;
     int err = 0;
-    if (sd_selftest(&err)) { snprintf(rec.sd, sizeof rec.sd, "SD OK (%s %d MHz)", c.one ? "1-bit" : "4-bit", c.khz / 1000); Serial.printf("[sd] %s\n", rec.sd); return true; }
+    if (sd_selftest(&err)) { snprintf(rec.sd, sizeof rec.sd, "SD OK (%s %d MHz)", c.one ? "1-bit" : "4-bit", c.khz / 1000); snprintf(sd_mode, sizeof sd_mode, "%s %d MHz", c.one ? "1-bit" : "4-bit", c.khz / 1000); Serial.printf("[sd] %s\n", rec.sd); return true; }
     lasterr = err; Serial.printf("[sd] %s %d kHz failed write test, errno %d\n", c.one ? "1-bit" : "4-bit", c.khz, err);
   }
   SD_MMC.end();

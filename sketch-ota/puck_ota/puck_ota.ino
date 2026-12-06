@@ -134,7 +134,7 @@ static void net_task(void *) {
     }
     nu_service();   // Notion upload of pending recordings + key entry page
     fs_service();   // v28: file sharing page
-    vTaskDelay(pdMS_TO_TICKS((nu_fast() || fs_active() || wn_wm) ? 10 : 200));   // fast while a web page (key entry or setup portal) is open
+    vTaskDelay(pdMS_TO_TICKS(fs_active() ? 2 : (nu_fast() || wn_wm) ? 10 : 200));   // v38: 2 ms while file sharing (was 10)   // fast while a web page (key entry or setup portal) is open
   }
 }
 

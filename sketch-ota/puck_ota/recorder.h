@@ -58,6 +58,7 @@ extern volatile int g_spk_volume;   // 0..100, applied at next playback start
 extern volatile int g_mic_gain;     // total mic gain dB 0..60 (PGA <=33 dB + ES7210 digital), applied at next mic open
 uint64_t rec_free_bytes();
 bool rec_sd_remount(char *o, size_t n);
+const char *rec_sd_mode();   // v38
 void rec_sd_early_mount();   // v36: call in setup() before anything mounts FFat (keeps the SD card on FatFs drive 0)
 bool rec_sd_info(uint64_t *card, uint64_t *total, uint64_t *freeb);
 void rec_sd_fs_text(char *o, size_t n);
