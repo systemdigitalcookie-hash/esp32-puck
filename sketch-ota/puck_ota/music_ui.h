@@ -217,6 +217,7 @@ static void mu_tick(bool visible, uint32_t now) {
   if (now - last < 250) return;
   last = now;
   if (visible && mus.lib == MLIB_NONE) { music_scan_async(); mu_scan_t = now; }
+  if (fs_music_changed && !mus.playing && mus.lib != MLIB_SCANNING) { fs_music_changed = false; music_scan_async(); mu_scan_t = now; }   // v28: files changed over the browser
   if (visible && !mus.playing && mus.lib != MLIB_SCANNING && mu_scan_t && now - mu_scan_t > 120000 && !mu_ov) { music_scan_async(); mu_scan_t = now; }   // pick up changed SD contents
   if (mu_ov_kind == 1 && mu_ov) { static int seen_meta = -1; if (seen_meta != mus.meta_done || mu_seen_seq != mus.seq) { seen_meta = mus.meta_done; mu_seen_seq = mus.seq; mu_list_fill(); } }
   if (visible && !mu_ov) mu_refresh();

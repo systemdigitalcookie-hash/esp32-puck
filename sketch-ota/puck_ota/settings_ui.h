@@ -21,9 +21,9 @@ static void settings_load() {   // call before rec_init() so the mic gain applie
 static void settings_save_int(const char *k, int v) { Preferences p; if (p.begin("puck", false)) { p.putInt(k, v); p.end(); } }
 
 // ---------- list ----------
-enum { SET_SOUND = 0, SET_MIC, SET_DISPLAY, SET_CLOCK, SET_STORAGE, SET_WIFI, SET_NOTION, SET_BATTERY, SET_ABOUT, SET_N };
-static const char *SET_TITLE[SET_N] = {"Sound", "Microphone", "Display", "Date & time", "Storage", "Wi-Fi", "Notion", "Battery", "About"};
-static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_SYMBOL_EYE_OPEN, LV_SYMBOL_BELL, LV_SYMBOL_SD_CARD, LV_SYMBOL_WIFI, LV_SYMBOL_UPLOAD, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_SETTINGS};
+enum { SET_SOUND = 0, SET_MIC, SET_DISPLAY, SET_CLOCK, SET_STORAGE, SET_FILES, SET_WIFI, SET_NOTION, SET_BATTERY, SET_ABOUT, SET_N };
+static const char *SET_TITLE[SET_N] = {"Sound", "Microphone", "Display", "Date & time", "Storage", "Files", "Wi-Fi", "Notion", "Battery", "About"};
+static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_SYMBOL_EYE_OPEN, LV_SYMBOL_BELL, LV_SYMBOL_SD_CARD, LV_SYMBOL_DIRECTORY, LV_SYMBOL_WIFI, LV_SYMBOL_UPLOAD, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_SETTINGS};
 static lv_obj_t *set_sum[SET_N];
 static lv_obj_t *sub = NULL;          // open sub-screen (NULL when closed)
 static int sub_kind = -1;
@@ -82,6 +82,7 @@ static void settings_summaries() {   // 1 Hz while the Settings page is visible
   else if (!g_bat.present) snprintf(b, sizeof b, "No battery (USB power)");
   else { char lv[16]; bat_level_text(lv, sizeof lv); snprintf(b, sizeof b, "%s%s", lv, g_bat.charging ? ", charging" : ""); }
   ui_set_text(set_sum[SET_BATTERY], b);
+  ui_set_text(set_sum[SET_FILES], fs_on ? "Sharing on" : "Share over Wi-Fi");
   nu_status_text(b, sizeof b); ui_set_text(set_sum[SET_NOTION], b);
   snprintf(b, sizeof b, "Firmware v%d", FW_VERSION); ui_set_text(set_sum[SET_ABOUT], b);
 }
@@ -98,7 +99,8 @@ static void sub_close() {
   if (mt_state == 2 || talk_playing) talk_play_stop();
   mt_state = 0;
   if (sub_kind == SET_WIFI) wf_close();
-  if (sub_kind == SET_NOTION) { nu_enter_req = 2; nu_forget_armed = 0; }   // the key page only lives while this screen is open
+  if (sub_kind == SET_NOTION) { nu_enter_req = 2; nu_forget_armed = 0; }
+  if (sub_kind == SET_FILES) fs_req = 2;   // v28: the sharing page only lives while this screen is open   // the key page only lives while this screen is open
   lv_obj_del_async(sub); sub = NULL; sub_kind = -1; ota_lbl = NULL; sub_slider = sub_bar = sub_hint = sub_lbl = NULL;
   for (int i = 0; i < NPAGES; i++) lv_obj_clear_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
 }
@@ -229,6 +231,7 @@ static void cs_build() {
 }
 
 #include "notion_ui.h"   // Settings > Notion sub-screen (build + live refresh)
+#include "files_ui.h"    // v28: Settings > Files sub-screen
 
 static void sub_refresh() {   // 1 Hz live values
   if (!sub) return;
@@ -252,6 +255,8 @@ static void sub_refresh() {   // 1 Hz live values
     ui_set_text(sub_val[7], b);
   } else if (sub_kind == SET_NOTION) {
     nu_ui_refresh();
+  } else if (sub_kind == SET_FILES) {
+    fu_ui_refresh();
   } else if (sub_kind == SET_WIFI) {
     wf_status();
   } else if (sub_kind == SET_BATTERY) {
@@ -344,6 +349,9 @@ static void sub_open(int kind) {
       break;
     case SET_NOTION:
       nu_ui_build();
+      break;
+    case SET_FILES:
+      fu_ui_build();
       break;
     case SET_BATTERY:
       kv_row(0, "Level"); kv_row(1, "Voltage"); kv_row(2, "Current"); kv_row(3, "State");

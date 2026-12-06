@@ -138,7 +138,7 @@ static int nu_post(const char *name, char *url, size_t un) {
     sent = sent && c.write((const uint8_t *)head, hl) == (size_t)hl;
     nu_total = sz; nu_sent = 0; uint32_t spin = 0;
     while (sent && nu_sent < sz) {
-      if (!nu_enabled || rec.state != REC_IDLE || WiFi.status() != WL_CONNECTED) { c.stop(); free(buf); f.close(); snprintf(nu_msg, sizeof nu_msg, "paused"); return NU_ABORT; }
+      if (!nu_enabled || rec.state != REC_IDLE || WiFi.status() != WL_CONNECTED || fs_req == 1) { c.stop(); free(buf); f.close(); snprintf(nu_msg, sizeof nu_msg, "paused"); return NU_ABORT; }
       size_t want = min((uint32_t)8192, sz - nu_sent), n = f.read(buf, want);
       if (n == 0) { snprintf(nu_msg, sizeof nu_msg, "read error"); sent = false; rc = NU_RETRY; break; }
       if (c.write(buf, n) != n) { sent = false; break; }
@@ -241,6 +241,7 @@ static void nu_status_text(char *o, size_t n) {
     if (nu_total && nu_sent >= nu_total) snprintf(o, n, "Notion is processing");
     else snprintf(o, n, "Uploading %d%%", nu_total ? (int)((uint64_t)nu_sent * 100 / nu_total) : 0);
   }
+  else if (fs_on) snprintf(o, n, "Paused (file sharing)");
   else if (WiFi.status() != WL_CONNECTED) snprintf(o, n, "Waiting for Wi-Fi");
   else if (rec.state != REC_IDLE) snprintf(o, n, "Waiting (recording)");
   else if (nu_pending == 0) snprintf(o, n, "All uploaded");
@@ -258,7 +259,7 @@ static void nu_service() {
     nu_ws->handleClient();
     if ((nu_ws_close_at && (int32_t)(now - nu_ws_close_at) > 0) || now - nu_ws_t0 > 300000 || WiFi.status() != WL_CONNECTED) nu_ws_stop();
   }
-  if (!nu_enabled || !nu_key_ok || nu_bad_key || WiFi.status() != WL_CONNECTED || rec.state != REC_IDLE || ota_active) { nu_req_now = false; return; }
+  if (!nu_enabled || !nu_key_ok || nu_bad_key || WiFi.status() != WL_CONNECTED || rec.state != REC_IDLE || ota_active || fs_on || fs_req) { nu_req_now = false; return; }   // v28: paused while file sharing is on
   if (nu_dirty || rec.count != (int)nu_scan_count || now - nu_scan_t > 300000) { nu_scan(); }
   if (nu_pending == 0 || nu_qn == 0) { nu_req_now = false; return; }
   bool force = nu_req_now;

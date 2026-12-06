@@ -115,6 +115,8 @@ static void ota_run() {
 
 static void nu_service();   // notion_sync.h
 static bool nu_fast();
+static void fs_service();   // files_share.h
+static bool fs_active();
 static void net_task(void *) {
   // v11: saved networks (strongest known first) -> WiFiManager portal "Puck-Setup" only as the fallback
   bool online = wn_boot("Puck-Setup", status_txt, sizeof status_txt);
@@ -127,7 +129,8 @@ static void net_task(void *) {
       ota_run();
     }
     nu_service();   // Notion upload of pending recordings + key entry page
-    vTaskDelay(pdMS_TO_TICKS((nu_fast() || wn_wm) ? 10 : 200));   // fast while a web page (key entry or setup portal) is open
+    fs_service();   // v28: file sharing page
+    vTaskDelay(pdMS_TO_TICKS((nu_fast() || fs_active() || wn_wm) ? 10 : 200));   // fast while a web page (key entry or setup portal) is open
   }
 }
 
@@ -182,8 +185,11 @@ static bool clock_set_local(int y, int mo, int d, int h, int mi) {
   rtc_write_epoch(e); time_src = "set by hand";
   return true;
 }
+static volatile int fs_req = 0;      // v28 file sharing: UI -> net task, 1 start, 2 stop
+static volatile bool fs_on = false;   // v28: sharing page is up (pauses the Notion uploader)
 #include "power.h"   // v19: real battery level (BQ27220 gauge, 500 mAh profile), deep sleep, auto sleep
 #include "notion_sync.h"   // v25: Notion upload (uses ota_active, g_bat, rec)
+#include "files_share.h"   // v28: browser file sharing (music upload, downloads, deletes)
 
 static void time_tick() {
   ensure_tz();
@@ -215,7 +221,7 @@ static void pw_before_sleep() {
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
   music_pause();                        // v25: saves the track + position
 }
-static bool pw_busy() { return ota_active || nu_active || wn_wm_on(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v27: nor while the Puck-Setup hotspot is up
+static bool pw_busy() { return ota_active || nu_active || wn_wm_on() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v27: nor while the Puck-Setup hotspot is up
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
