@@ -55,7 +55,7 @@ static void ru_set(int s) {
     char d[16], b[64]; fmt_mmss(d, sizeof d, ru_saved_secs);
     if (d[0] == '0' && d[2] != ':') memmove(d, d + 1, strlen(d));   // 00:42 -> 0:42
     if (ru_sd_fb) snprintf(b, sizeof b, "Saved %s to internal (SD error)", d);
-    else snprintf(b, sizeof b, "Saved %s to %s", d, !strcmp(rec.storage, "SD") ? "SD" : "flash");
+    else snprintf(b, sizeof b, "Saved %s to %s", d, !strcmp(rec.storage, "SD") ? "SD" : !strncmp(rec.sd, "No SD", 5) ? "flash (no SD card)" : "flash");   // v33
     lv_label_set_text(r_saved_lbl, b);
   }
   if (s == RU_ERROR) lv_label_set_text(r_err_lbl, ru_err);

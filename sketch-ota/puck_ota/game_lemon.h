@@ -7,6 +7,10 @@
 #include "games_common.h"
 #include "lemon_logic.h"
 #include "lemon_icons.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#include "lv_mem_puck.h"
+#endif
 
 enum { LUS_MENU = 0, LUS_MORNING, LUS_SHOP, LUS_RECIPE, LUS_UP, LUS_DAY, LUS_REPORT };
 #define LU_FIGS 12
@@ -311,6 +315,9 @@ static lv_obj_t *lu_row(lv_obj_t *list, const char *name, int id, lv_obj_t **sub
 void lemon_open(lv_obj_t *parent, void (*on_exit)(void)) {
   lemon_close(); lu_exit_cb = on_exit; lu_state = LUS_MENU; lu_confirm_new = false; memset(lu_fig, 0, sizeof lu_fig); memset(lu_p, 0, sizeof lu_p);
   lu_load_file();
+#ifdef ESP_PLATFORM
+  size_t lu_i0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); unsigned lu_ps0 = lv_puck_ps_bytes;
+#endif
   lemon_root = lv_obj_create(parent); lv_obj_remove_style_all(lemon_root);
   lv_obj_set_size(lemon_root, 360, 360); lv_obj_set_pos(lemon_root, 0, 0); lv_obj_clear_flag(lemon_root, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(lemon_root, lv_color_hex(C_BG), 0); lv_obj_set_style_bg_opa(lemon_root, LV_OPA_COVER, 0);
@@ -394,4 +401,8 @@ void lemon_open(lv_obj_t *parent, void (*on_exit)(void)) {
   { lv_obj_t *nl; lv_obj_t *nb = lu_btn(p, 105, 282, 150, 40, "Next day", &nl, lu_next_cb, 0); lu_dark(nb, nl); }
   lu_tm = lv_timer_create([](lv_timer_t *) { lu_day_timer(); }, 50, NULL);
   lu_start_refresh(); lu_show(LUS_MENU);
+#ifdef ESP_PLATFORM   // v33: how much the screens cost and where LVGL put them
+  Serial.printf("[lemon] built: internal %d B used (now %u free, max %u), LVGL PSRAM +%u B\n", (int)(lu_i0 - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), lv_puck_ps_bytes - lu_ps0);
+#endif
 }

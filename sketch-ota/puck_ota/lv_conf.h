@@ -60,10 +60,10 @@
     #endif
 
 #else       /*LV_MEM_CUSTOM*/
-    #define LV_MEM_CUSTOM_INCLUDE <stdlib.h>   /*Header for the dynamic memory function*/
-    #define LV_MEM_CUSTOM_ALLOC   malloc
-    #define LV_MEM_CUSTOM_FREE    free
-    #define LV_MEM_CUSTOM_REALLOC realloc
+    #define LV_MEM_CUSTOM_INCLUDE "lv_mem_puck.h"   /* v33: internal RAM while plentiful, then PSRAM */   /*Header for the dynamic memory function*/
+    #define LV_MEM_CUSTOM_ALLOC   lv_puck_malloc
+    #define LV_MEM_CUSTOM_FREE    lv_puck_free
+    #define LV_MEM_CUSTOM_REALLOC lv_puck_realloc
 #endif     /*LV_MEM_CUSTOM*/
 
 /*Number of the intermediate memory buffer used during rendering and other internal processing mechanisms.
@@ -271,8 +271,8 @@
 #define LV_USE_ASSERT_OBJ           0   /*Check the object's type and existence (e.g. not deleted). (Slow)*/
 
 /*Add a custom handler when assert happens e.g. to restart the MCU*/
-#define LV_ASSERT_HANDLER_INCLUDE <stdint.h>
-#define LV_ASSERT_HANDLER while(1);   /*Halt by default*/
+#define LV_ASSERT_HANDLER_INCLUDE "lv_mem_puck.h"
+#define LV_ASSERT_HANDLER lv_puck_assert();   /*Halt by default*/
 
 /*-------------
  * Others

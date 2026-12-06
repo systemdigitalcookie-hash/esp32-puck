@@ -57,6 +57,7 @@ extern volatile int talk_level;                             // 0..100 live level
 extern volatile int g_spk_volume;   // 0..100, applied at next playback start
 extern volatile int g_mic_gain;     // total mic gain dB 0..60 (PGA <=33 dB + ES7210 digital), applied at next mic open
 uint64_t rec_free_bytes();
+bool rec_sd_remount(char *o, size_t n);   // v33: Settings > Storage "Remount SD"
 uint64_t rec_total_bytes();
 
 // ---- Notion upload hooks (notion_sync.h) ----

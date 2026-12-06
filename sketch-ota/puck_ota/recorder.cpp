@@ -179,6 +179,19 @@ static bool sd_mount_try() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each 
 
 // v25: read-only users of the SD card (music player): mount it if it is not mounted yet
 extern "C" bool rec_sd_ready() { if (!sd_ok && !sd_failed) sd_ok = sd_mount_try(); return sd_ok; }
+static bool mount_storage();
+// v33: Settings > Storage "Remount SD" (card swapped or re-inserted). Forgets a previous SD failure, unmounts and runs the mount + write test
+// again; then re-points the recorder at SD or internal flash. Never formats. Refused while recording, saving or playing music from the card.
+extern bool music_active();
+bool rec_sd_remount(char *o, size_t n) {
+  if (rec.state != REC_IDLE || rec_writer_alive || rec_playing || music_active()) { snprintf(o, n, "Busy - stop recording/music first"); return false; }
+  SD_MMC.end(); sd_ok = false; sd_failed = false; sd_fellback = false; rec.sd[0] = 0;
+  sd_ok = sd_mount_try();
+  mount_storage();
+  snprintf(o, n, "%s", rec.sd[0] ? rec.sd : (sd_ok ? "SD OK" : "No SD card"));
+  Serial.printf("[sd] remount: %s\n", o);
+  return sd_ok;
+}
 
 static bool mount_storage() {
   if (!sd_ok && !sd_failed) sd_ok = sd_mount_try();

@@ -133,6 +133,12 @@ static void kv_small(int i, const char *key) {
 static void fmt_mb(char *o, size_t n, uint64_t b) { if (b >= 1000000000ULL) snprintf(o, n, "%.1f GB", b / 1e9); else if (b >= 1000000ULL) snprintf(o, n, "%.1f MB", b / 1e6); else snprintf(o, n, "%u KB", (unsigned)(b / 1000)); }
 static const char *rssi_word(int r) { return r > -55 ? "good" : r > -67 ? "ok" : r > -75 ? "weak" : "poor"; }
 static uint64_t mem_fat_tot = 0, mem_fat_free = 0; static uint32_t mem_fat_t = 0;
+static void sd_remount_cb(lv_event_t *e) {   // v33: re-insert/swap the card, then tap; shows the result (e.g. "SD OK (4-bit 20 MHz)", "No SD card")
+  lv_obj_t *l = (lv_obj_t *)lv_event_get_user_data(e); char m[48];
+  ui_set_text(l, "Checking..."); lv_refr_now(NULL);
+  bool ok = rec_sd_remount(m, sizeof m);
+  ui_set_text(l, ok ? "SD mounted" : !strncmp(m, "Busy", 4) ? "Busy - stop first" : !strncmp(m, "No SD", 5) ? "No SD card" : "SD error");
+}
 static lv_obj_t *mk_slider(int y, int lo, int hi, int v) {
   lv_obj_t *s = lv_slider_create(sub);
   lv_obj_set_size(s, 210, 6); lv_obj_align(s, LV_ALIGN_TOP_MID, 0, y);
@@ -239,7 +245,9 @@ static void sub_refresh() {   // 1 Hz live values
   char b[64];
   if (sub_kind == SET_STORAGE) {
     char f[24], t[24];
-    snprintf(b, sizeof b, "%s, %d files", rec.sd[0] ? "SD card" : (!strcmp(rec.storage, "SD") ? "SD card" : "Internal"), rec.count); ui_set_text(sub_val[0], b);
+    // v33: was "SD card" whenever rec.sd had any text - including "No SD card"; now says where recordings really go and why
+    snprintf(b, sizeof b, "%s, %d files", !strcmp(rec.storage, "SD") ? "SD card" : !strncmp(rec.sd, "No SD", 5) ? "No SD - internal" : !strncmp(rec.sd, "SD err", 6) ? "SD error - internal" : "Internal", rec.count);
+    ui_set_text(sub_val[0], b);
     fmt_mb(f, sizeof f, rec_free_bytes()); fmt_mb(t, sizeof t, rec_total_bytes()); snprintf(b, sizeof b, "%s of %s free", f, t); ui_set_text(sub_val[1], b);
     fmt_dur(f, sizeof f, rec.free_secs); snprintf(b, sizeof b, "%s left", f); ui_set_text(sub_val[2], b);
     if (millis() - mem_fat_t > 4000 || !mem_fat_t) { mem_fat_t = millis(); mem_fat_tot = FFat.totalBytes(); mem_fat_free = FFat.freeBytes(); }   // FAT free-space scan is not free: every 4 s
@@ -347,6 +355,7 @@ static void sub_open(int kind) {
     case SET_STORAGE:
       kv_small(0, "Recordings"); kv_small(1, "Rec. space"); kv_small(2, "Rec. time"); kv_small(3, "Internal FAT");
       kv_small(4, "Free RAM"); kv_small(5, "RAM since boot"); kv_small(6, "PSRAM"); kv_small(7, "App slot");
+      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 130, 30, "Remount SD", &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 272); lv_obj_add_event_cb(t, sd_remount_cb, LV_EVENT_CLICKED, l); }   // v33
       break;
     case SET_WIFI:
       wf_build(sub);
