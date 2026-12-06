@@ -199,6 +199,7 @@ static void mic_test_cb(lv_event_t *e) {
 }
 static void pw_sleep_cb(lv_event_t *e) { pw_request_sleep("Settings > Battery"); }   // handled in loop() by pw_tick()
 static void ps_scr_cb(lv_event_t *e) { ps_cycle_screen(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), ps_screen_text()); }
+static void ps_saver_cb(lv_event_t *e) { ps_toggle_saver(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), ps_saver_text()); }
 static void pw_auto_cb(lv_event_t *e) { pw_cycle_auto(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), pw_auto_text()); }
 // ---------- Date & time (v20): +/- pickers, written to the system clock and the RTC chip ----------
 static int cs_f[5];                 // 0 day, 1 month, 2 year, 3 hour, 4 minute
@@ -284,11 +285,16 @@ static void sub_refresh() {   // 1 Hz live values
     wf_status();
   } else if (sub_kind == SET_BATTERY) {
     if (g_bat.ok && g_bat.present) {
-      bat_level_text(b, sizeof b); ui_set_text(sub_val[0], b);
-      snprintf(b, sizeof b, "%.2f V", g_bat.mv / 1000.f); ui_set_text(sub_val[1], b);
-      snprintf(b, sizeof b, "%+d mA (avg %+d)", g_bat.ma, g_bat.avg_ma);   // v30: instant and averaged draw, to compare idle settings ui_set_text(sub_val[2], b);
-    } else { ui_set_text(sub_val[0], g_bat.ok ? "None" : "--"); ui_set_text(sub_val[1], g_bat.ok ? "-" : "--"); ui_set_text(sub_val[2], "-"); }
-    bat_state_text(b, sizeof b); ui_set_text(sub_val[3], b);
+      char lv[16]; bat_level_text(lv, sizeof lv); snprintf(b, sizeof b, "%s  %.2f V", lv, g_bat.mv / 1000.f); ui_set_text(sub_val[0], b);
+      snprintf(b, sizeof b, "%+d mA (avg %+d)", g_bat.ma, g_bat.avg_ma); ui_set_text(sub_val[1], b);   // v44: was swallowed by a comment, so the current never showed
+    } else { ui_set_text(sub_val[0], g_bat.ok ? "None" : "--"); ui_set_text(sub_val[1], "-"); }
+    bat_state_text(b, sizeof b); ui_set_text(sub_val[2], b);
+    if (sub_hint) {   // v44: our own count since unplugging, to compare against the % drop
+      char h[96];
+      if (g_bat_dis_ms > 60000) snprintf(h, sizeof h, "Used %.0f mAh in %lu min (avg %.0f mA)\n%s", g_bat_used_mah, (unsigned long)(g_bat_dis_ms / 60000), g_bat_used_mah * 3600000.0f / g_bat_dis_ms, g_bat_prof);
+      else snprintf(h, sizeof h, "%s", g_bat_prof);
+      ui_set_text(sub_hint, h);
+    }
   } else if (sub_kind == SET_ABOUT) {
     if (WiFi.status() == WL_CONNECTED) { int r = WiFi.RSSI(); snprintf(b, sizeof b, "%d dBm (%s)", r, rssi_word(r)); } else snprintf(b, sizeof b, "not connected");
     ui_set_text(sub_val[3], b);
@@ -382,11 +388,13 @@ static void sub_open(int kind) {
     case SET_FILES:
       fu_ui_build();
       break;
-    case SET_BATTERY:
-      kv_row(0, "Level"); kv_row(1, "Voltage"); kv_row(2, "Current"); kv_row(3, "State");
-      { lv_obj_t *t = ui_btn(sub, 118, 34, "Sleep now", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, -64, 214); lv_obj_add_event_cb(t, pw_sleep_cb, LV_EVENT_CLICKED, NULL); }
-      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 118, 34, pw_auto_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 64, 214); lv_obj_add_event_cb(t, pw_auto_cb, LV_EVENT_CLICKED, l); }
-      sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 230, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 258);
+    case SET_BATTERY:   // v44: 3 rows + 2x2 buttons, all inside the 150 px safe circle (buttons 104x40 + 4 px ext. click area = 112x48 hit area)
+      kv_row(0, "Level"); kv_row(1, "Current"); kv_row(2, "State");
+      { lv_obj_t *t = ui_btn(sub, 104, 40, "Sleep now", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, -58, 186); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, pw_sleep_cb, LV_EVENT_CLICKED, NULL); }
+      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, pw_auto_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 186); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, pw_auto_cb, LV_EVENT_CLICKED, l); }
+      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, ps_saver_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, -58, 234); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, ps_saver_cb, LV_EVENT_CLICKED, l); }
+      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, ps_screen_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 234); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, ps_scr_cb, LV_EVENT_CLICKED, l); }
+      sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 190, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 282);
       break;
     case SET_ABOUT:
       kv_row(0, "Firmware"); kv_row(1, "Built"); kv_row(2, "Device"); kv_row(3, "Wi-Fi signal");

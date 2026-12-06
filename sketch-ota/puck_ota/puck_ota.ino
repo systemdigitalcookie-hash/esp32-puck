@@ -121,6 +121,7 @@ static void nu_service();   // notion_sync.h
 static bool nu_fast();
 static void fs_service();   // files_share.h
 static bool fs_active();
+static bool fs_hot();
 static void net_task(void *) {
   // v11: saved networks (strongest known first) -> WiFiManager portal "Puck-Setup" only as the fallback
   bool online = wn_boot("Puck-Setup", status_txt, sizeof status_txt);
@@ -134,7 +135,7 @@ static void net_task(void *) {
     }
     nu_service();   // Notion upload of pending recordings + key entry page
     fs_service();   // v28: file sharing page
-    vTaskDelay(pdMS_TO_TICKS(fs_active() ? 2 : (nu_fast() || wn_wm) ? 10 : 200));   // v38: 2 ms while file sharing (was 10)   // fast while a web page (key entry or setup portal) is open
+    vTaskDelay(pdMS_TO_TICKS(fs_hot() ? 2 : fs_active() ? 25 : (nu_fast() || wn_wm) ? 10 : 200));   // v38: 2 ms while file sharing (was 10)   // fast while a web page (key entry or setup portal) is open
   }
 }
 
@@ -214,6 +215,8 @@ static void time_tick() {
 
 static void ps_cycle_screen();   // power_save.h (included after the game hub)
 static const char *ps_screen_text();
+static void ps_toggle_saver();   // v44
+static const char *ps_saver_text();
 #include "settings_ui.h"
 #include "games_hub.h"
 #include "music_ui.h"   // v25

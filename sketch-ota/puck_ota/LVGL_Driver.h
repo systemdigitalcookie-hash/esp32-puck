@@ -11,6 +11,8 @@
 #define LCD_HEIGHT    EXAMPLE_LCD_HEIGHT
 #define LVGL_BUF_LEN  (LCD_WIDTH * 20)   // v35: 20 lines per strip (was 40 = 57.6 KB of internal RAM for the 2 buffers; now 28.8 KB)
 extern volatile uint32_t lv_flush_cnt, lv_flush_px, lv_flush_us;
+extern volatile uint32_t g_touch_block_until;   // v44: millis() until which touches are ignored (the tap that woke the screen)
+extern uint8_t Touch_interrupts;
 
 #define EXAMPLE_LVGL_TICK_PERIOD_MS  10
 

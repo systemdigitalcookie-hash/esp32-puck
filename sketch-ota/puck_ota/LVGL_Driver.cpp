@@ -35,9 +35,13 @@ static inline int edge_out(int v) {
   if (a > 179) a = 179;
   return 180 + (d < 0 ? -a : a);
 }
+volatile uint32_t g_touch_block_until = 0;
 /*Read the touchpad*/
 void Lvgl_Touchpad_Read( lv_indev_drv_t * indev_drv, lv_indev_data_t * data )
 {
+  if ((int32_t)(g_touch_block_until - millis()) > 0) {   // v44: the tap that woke the screen must not also press a button
+    data->state = LV_INDEV_STATE_REL; touch_data.points = 0; touch_data.gesture = NONE; return;
+  }
   Touch_Read_Data();
   if (touch_data.points != 0x00) {
     data->point.x = edge_out(touch_data.x);

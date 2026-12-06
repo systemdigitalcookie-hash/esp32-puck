@@ -338,7 +338,7 @@ static void ru_tick(uint32_t now) {
     case RU_READY:
 #ifdef HAVE_HEADSET
       // v24: Nosey idles at half speed, only while the Recorder page is on screen and still (no redraw cost elsewhere / mid-swipe)
-      if (r_hs_idle && !rd && ui_settled && lv_tileview_get_tile_act(tv) == lv_obj_get_parent(rp_ready) && now - ru_hs_t >= HEADSET_MS * 2) {
+      if (r_hs_idle && !rd && ui_settled && lv_disp_get_inactive_time(NULL) < 20000 &&   /* v44: the idle animation stops 20 s after the last touch (it kept redrawing a dimmed screen) */ lv_tileview_get_tile_act(tv) == lv_obj_get_parent(rp_ready) && now - ru_hs_t >= HEADSET_MS * 2) {
         ru_hs_t = now; ru_hs_f = (ru_hs_f + 1) % HEADSET_FRAMES; lv_img_set_src(r_hs_idle, &headset_frames[ru_hs_f]);
       }
 #endif

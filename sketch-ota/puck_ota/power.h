@@ -30,7 +30,9 @@
 #define BQ_ADDR          0x55
 #define BAT_DESIGN_MAH   500
 #define PW_PIN_BOOT      0
-#define PW_LOW_MV        3350     // below this (loaded, 3 polls in a row, not charging) the puck sleeps to protect the cell
+#define PW_LOW_MV        3350     // below this (load-compensated, 3 polls in a row, not charging) the puck sleeps to protect the cell
+#define BAT_IR_MOHM      250      // v44: cell + protection + wiring resistance (500 mAh 62535 LiPo is ~150-300 mOhm). Terminal voltage sags by I*R under load;
+                                  // the open-circuit table below needs the unloaded voltage, so the estimate adds I*R back (else 150 mA reads ~15% too low)
 
 static void pw_before_sleep();    // sketch: close games / cancel voice, etc. (main task)
 static bool pw_busy();            // sketch: extra "do not auto-sleep now" conditions
@@ -132,8 +134,12 @@ struct BatInfo {
   bool est;          // % comes from voltage (gauge not trusted)
   bool charging, full, usb, stale;   // stale: gauge % disagrees with the voltage (battery hot-plugged after USB)
   int pct, mv, ma, avg_ma, rem_mah, full_mah, volt_pct, tte_min;
+  int mv_oc;         // v44: terminal voltage + I*R (estimated open-circuit voltage)
+  int gauge_pct;     // v44: the gauge's own % before smoothing (for the log)
 };
 static BatInfo g_bat = {};
+// v44: our own coulomb count since the puck went on battery (independent of the gauge), shown in Settings > Battery and logged
+static float g_bat_used_mah = 0; static uint32_t g_bat_dis_ms = 0, g_bat_poll_ms = 0; static uint32_t g_bat_chg_ms = 0;
 static uint32_t g_bat_t = 0;
 static int g_bat_fail = 0, g_bat_low = 0, g_bat_stale = 0;
 static bool g_bat_reset_done = false;
@@ -164,13 +170,31 @@ static void bat_poll() {   // main task only (I2C)
   b.ma = (int16_t)cur; b.avg_ma = (int16_t)avg; b.rem_mah = rem; b.full_mah = full;
   b.usb = usb_host_seen();
   b.charging = b.ma > 5; b.full = (st & (1u << 9)) != 0;
-  b.volt_pct = bat_pct_from_mv(mv);
+  b.mv_oc = mv + (b.ma < 0 ? (-b.ma * BAT_IR_MOHM) / 1000 : 0);   // v44: undo the sag under load
+  b.volt_pct = bat_pct_from_mv(b.mv_oc);
   bool init = (op & (1u << 5)) && !(op & (1u << 10));
   bool use_gauge = b.present && init && des == BAT_DESIGN_MAH && soc <= 100;
   int vref = b.volt_pct - (b.charging ? 15 : 0);                // terminal voltage is raised while charging
   if (use_gauge && abs((int)soc - vref) > 30) { use_gauge = false; b.stale = true; }
   b.est = !use_gauge;
+  b.gauge_pct = (int)soc;
   b.pct = use_gauge ? (int)soc : b.volt_pct;
+  {  // v44: coulomb count + smoothing of the shown %. A load spike (backlight, Wi-Fi burst, speaker) must not make the % jump around:
+     // while discharging it only falls (at most 2 points per poll) and only jumps up for a real gauge correction (+8 or more).
+    uint32_t now = millis(), dt = g_bat_poll_ms ? now - g_bat_poll_ms : 0; g_bat_poll_ms = now; if (dt > 60000) dt = 0;
+    static int shown = -1;
+    if (b.ma > 5) {                                    // charging: new session once it has charged for 30 s
+      g_bat_chg_ms += dt; if (g_bat_chg_ms > 30000) { g_bat_used_mah = 0; g_bat_dis_ms = 0; }
+      shown = b.pct;
+    } else {
+      g_bat_chg_ms = 0;
+      if (b.ma < -2) { g_bat_used_mah += (float)(-b.ma) * dt / 3600000.0f; g_bat_dis_ms += dt; }
+      if (shown < 0 || b.usb) shown = b.pct;
+      else if (b.pct < shown) shown = max(b.pct, shown - 2);
+      else if (b.pct >= shown + 8) shown = b.pct;
+    }
+    b.pct = shown;
+  }
   b.tte_min = (!b.charging && b.avg_ma < -5 && b.rem_mah > 0 && b.est == false) ? (int)((long)b.rem_mah * 60 / -b.avg_ma) : -1;
   g_bat = b;
 }
@@ -312,7 +336,7 @@ static void pw_tick(bool screen_off, uint32_t off_t, bool settled, bool batt_ope
   uint32_t period = batt_open ? 1000 : (screen_off ? 15000 : 5000);
   if (now - g_bat_t >= period && (settled || screen_off)) {
     g_bat_t = now; bat_poll();
-    if (g_bat.ok && g_bat.present && !g_bat.charging && g_bat.mv < PW_LOW_MV) g_bat_low++; else g_bat_low = 0;
+    if (g_bat.ok && g_bat.present && !g_bat.charging && g_bat.mv_oc < PW_LOW_MV) g_bat_low++; else g_bat_low = 0;
     if (g_bat.ok && g_bat.stale) g_bat_stale++; else g_bat_stale = 0;
     if (g_bat_stale >= 3 && !g_bat_reset_done) { g_bat_reset_done = true; bat_gauge_reset(); bat_poll(); }
   }

@@ -17,7 +17,7 @@ static char fs_cur[48] = "";                           // UI: file being receive
 static volatile uint32_t fs_rx = 0, fs_rx_total = 0;
 static char fs_msg[48] = "";                           // UI: last result ("Got song.mp3", "Deleted ...")
 static wifi_ps_type_t fs_ps_saved = WIFI_PS_MIN_MODEM;
-#define FS_IDLE_MS 600000u
+#define FS_IDLE_MS 180000u   // v44: sharing closes itself after 3 min without a request (was 10 min with Wi-Fi power save off = ~100 mA for nothing)
 #define FS_BUF 32768   // PSRAM fallback only; v38 prefers a 16/8/4 KB internal DMA-capable buffer (see fs_up_raw)
 #define FS_TMP "/music/.upload.tmp"
 
@@ -56,6 +56,7 @@ $('c').onkeydown=e=>{if(e.key=='Enter')go()};if(C)go();
 </script>)HTML";
 
 static bool fs_active() { return fs_ws != NULL; }
+static bool fs_hot() { return fs_ws != NULL && millis() - fs_last < 15000; }   // v44: a request/transfer in the last 15 s: radio awake + 240 MHz; otherwise modem sleep + normal CPU + slow polling
 static bool fs_lan_only() {
   IPAddress r = fs_ws->client().remoteIP(), me = WiFi.localIP(), m = WiFi.subnetMask();
   return ((uint32_t)r & (uint32_t)m) == ((uint32_t)me & (uint32_t)m);
@@ -278,7 +279,7 @@ static void fs_service() {
   }
   if (!fs_ws) return;
   { static uint32_t chk = 0; uint32_t t = millis();   // v38: while sharing, keep Wi-Fi power save off and the CPU at full speed whatever else changed them
-    if (t - chk > 1000) { chk = t; if (WiFi.getSleep() != WIFI_PS_NONE) WiFi.setSleep(false); if (getCpuFrequencyMhz() < 240) setCpuFrequencyMhz(240); } }
+    if (t - chk > 1000) { chk = t; bool hot = fs_hot(); wifi_ps_type_t want = hot ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM; if (WiFi.getSleep() != want) WiFi.setSleep(want); } }   // v44: CPU speed is ps_tick()'s job (fs_hot -> 240)
   fs_ws->handleClient();
   uint32_t now = millis();
   if ((fs_close_at && (int32_t)(now - fs_close_at) > 0) || now - fs_last > FS_IDLE_MS || WiFi.status() != WL_CONNECTED) fs_stop();
