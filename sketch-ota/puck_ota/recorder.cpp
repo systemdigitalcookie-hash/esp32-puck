@@ -112,7 +112,10 @@ static void scan_files(int *count, int *maxidx, char *lastname) {
   *count = 0; *maxidx = 0; if (lastname) lastname[0] = 0;
   if (!store) return;
   File d = store->open("/rec");
-  if (!d || !d.isDirectory()) return;
+  if (!d || !d.isDirectory()) {   // v34: on SD this means the card went away (or was swapped) under a live mount: remount next time
+    if (store == &SD_MMC && sd_ok) { sd_ok = false; Serial.println("[sd] /rec unreadable - will remount"); }
+    return;
+  }
   File f = d.openNextFile();
   while (f) {
     const char *nm = f.name();
@@ -178,22 +181,41 @@ static bool sd_mount_try() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each 
 }
 
 // v25: read-only users of the SD card (music player): mount it if it is not mounted yet
-extern "C" bool rec_sd_ready() { if (!sd_ok && !sd_failed) sd_ok = sd_mount_try(); return sd_ok; }
-static bool mount_storage();
+static bool sd_alive(); static void sd_drop(const char *why); static bool mount_storage();
+extern bool music_active();
+extern "C" bool rec_sd_ready() {   // v34: also notices a card that was pulled/reinserted while mounted (music scan / play)
+  if (sd_ok && rec.state == REC_IDLE && !rec_writer_alive && !rec_playing && !music_active() && !sd_alive()) sd_drop("card not answering (music)");
+  if (!sd_ok && !sd_failed) sd_ok = sd_mount_try();
+  return sd_ok;
+}
 // v33: Settings > Storage "Remount SD" (card swapped or re-inserted). Forgets a previous SD failure, unmounts and runs the mount + write test
 // again; then re-points the recorder at SD or internal flash. Never formats. Refused while recording, saving or playing music from the card.
-extern bool music_active();
 bool rec_sd_remount(char *o, size_t n) {
   if (rec.state != REC_IDLE || rec_writer_alive || rec_playing || music_active()) { snprintf(o, n, "Busy - stop recording/music first"); return false; }
   SD_MMC.end(); sd_ok = false; sd_failed = false; sd_fellback = false; rec.sd[0] = 0;
-  sd_ok = sd_mount_try();
-  mount_storage();
-  snprintf(o, n, "%s", rec.sd[0] ? rec.sd : (sd_ok ? "SD OK" : "No SD card"));
+  sd_ok = sd_mount_try();   // true only if the card mounted AND passed the 8 KB write/read-back test (else rec.sd says why)
+  mount_storage();          // re-points the recorder (SD or flash) and refreshes the free/total cache
+  if (!sd_ok && !rec.sd[0]) snprintf(rec.sd, sizeof rec.sd, "No SD card");
+  snprintf(o, n, "%s", rec.sd);
   Serial.printf("[sd] remount: %s\n", o);
   return sd_ok;
 }
 
+// v34: is the mounted card really still there? One raw sector read (a real bus command, not FatFs's cache). A card pulled out and
+// put back is re-powered and no longer in transfer state, so this fails and the next mount starts from scratch.
+static bool sd_alive() {
+  if (!sd_ok) return false;
+  bool own = !wblk || rec_writer_alive;
+  uint8_t *b = own ? (uint8_t *)heap_caps_malloc(512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) : wblk;
+  if (!b && own) b = (uint8_t *)heap_caps_malloc(512, MALLOC_CAP_8BIT);
+  if (!b) return true;   // cannot check: assume fine
+  bool ok = SD_MMC.readRAW(b, 0);
+  if (own) heap_caps_free(b);
+  return ok;
+}
+static void sd_drop(const char *why) { Serial.printf("[sd] %s - unmounting, will remount\n", why); SD_MMC.end(); sd_ok = false; sd_failed = false; rec.sd[0] = 0; }
 static bool mount_storage() {
+  if (sd_ok && !rec_writer_alive && !sd_alive()) sd_drop("card not answering (removed/reinserted?)");
   if (!sd_ok && !sd_failed) sd_ok = sd_mount_try();
   if (sd_ok) { store = &SD_MMC; strcpy(rec.storage, "SD"); }
   else {
@@ -414,18 +436,33 @@ void rec_start() {
   if (!wblk) rec_reserve_buffers();   // v32: never start capturing without somewhere to write it
   if (!wblk) { char m[64]; rec_mem_text(m, sizeof m); char b[sizeof rec.msg]; snprintf(b, sizeof b, "No write buffer - restart puck (%s)", m); put_msg(b); Serial.printf("[rec] %s\n", b); return; }
   if (!mount_storage()) return;
-  int c, maxidx; scan_files(&c, &maxidx, nullptr);
-  char path[40]; int idx = maxidx + 1;
-  do snprintf(path, sizeof path, "/rec/rec_%04d.wav", idx++); while (store->exists(path) && idx < 10000);   // never overwrite
+  // v34: create the file; on SD a failure (stale mount after the card was pulled/reinserted) remounts and retries once, then falls back
+  // to internal flash with a clear message. v33 and earlier reset errno AFTER open, so the message always said "errno 0".
+  char path[40]; uint8_t h[44]; wav_header(h, 0); bool sd_note = false;
+  for (int attempt = 0; ; attempt++) {
+    int c, maxidx; scan_files(&c, &maxidx, nullptr);
+    int idx = maxidx + 1;
+    do snprintf(path, sizeof path, "/rec/rec_%04d.wav", idx++); while (store->exists(path) && idx < 10000);   // never overwrite
+    bool on_sd = store == &SD_MMC; int err = 0; bool ok = false;
+    start_free_bytes = free_bytes();
+    if (on_sd && g_total_cache == 0) err = EIO;   // card size unreadable: same as a failed create
+    else if (start_free_bytes < 200000) { put_msg("storage full"); return; }
+    else {
+      errno = 0; wf = store->open(path, FILE_WRITE); err = errno;
+      if (wf) { errno = 0; if (wf.write(h, 44) == 44) ok = true; else { err = errno; wf.close(); store->remove(path); } }
+      if (!err && !ok) err = EIO;
+    }
+    if (ok) break;
+    Serial.printf("[rec] create %s on %s failed, errno %d (try %d)\n", path + 5, on_sd ? "SD" : "flash", err, attempt + 1);
+    if (!on_sd || attempt >= 2) { char b[sizeof rec.msg]; snprintf(b, sizeof b, "Can't create %s on %s (errno %d)", path + 5, on_sd ? "SD" : "flash", err); put_msg(b); return; }
+    SD_MMC.end(); sd_ok = false;
+    if (attempt == 0) { sd_failed = false; rec.sd[0] = 0; }                                         // 1st: remount and retry on SD
+    else { sd_failed = true; snprintf(rec.sd, sizeof rec.sd, "SD error, using internal"); sd_note = true; }   // 2nd: internal flash
+    if (!mount_storage()) return;
+    if (store != &SD_MMC) sd_note = true;
+  }
   sync_forget(path + 5);
   strcpy(cur_path, path); wstore = store; fail_step[0] = 0; sd_fellback = false;
-  start_free_bytes = free_bytes();
-  if (start_free_bytes < 200000) { put_msg("storage full"); return; }
-  wf = store->open(path, FILE_WRITE);
-  errno = 0;
-  if (!wf) { char b[sizeof rec.msg]; snprintf(b, sizeof b, "Can't create %s (errno %d)", path + 5, errno); put_msg(b); return; }
-  uint8_t h[44]; wav_header(h, 0);
-  if (wf.write(h, 44) != 44) { char b[sizeof rec.msg]; snprintf(b, sizeof b, "Can't write %s (errno %d)", path + 5, errno); put_msg(b); wf.close(); store->remove(path); return; }
   data_bytes = 0; head = tail = 0; rec.dropped = 0; rec.secs = 0; rec.level = 0;
   char err[48];
   if (!mic_open(err, sizeof err)) {
@@ -433,7 +470,7 @@ void rec_start() {
     { char m[64]; rec_mem_text(m, sizeof m); char b[sizeof rec.msg]; snprintf(b, sizeof b, "mic start failed (%s)", m); put_msg(b); Serial.printf("[rec] %s, %s\n", b, err); } wf.close(); store->remove(path); return;
   }
   stop_req = false; cap_done = false;
-  put_msg("recording");
+  put_msg(sd_note ? "SD problem - saving to flash" : "recording");
   rec.state = REC_RECORDING;
   // capture on core 0 (high prio, short bursts); writer on core 1 at low prio so slow flash/SD writes never starve capture
   xTaskCreatePinnedToCore(writer_task, "wr", 8192, NULL, 2, NULL, 0);   // v16: core 0 (was core 1, sharing time with the UI loop)
@@ -665,3 +702,12 @@ void talk_play_stop() { tp_stop = true; }
 
 uint64_t rec_free_bytes() { return store ? g_free_cache : 0; }    // v16: cached (refreshed on mount, record start, save, delete)
 uint64_t rec_total_bytes() { return store ? g_total_cache : 0; }
+// v34: Settings > Storage "SD card" row, read from the card itself (not from whatever the recorder uses). Size/free are re-read every 10 s
+// (f_getfree can take a while on a big card after an unclean removal); returns false with no card / not mounted (rec.sd says why).
+bool rec_sd_info(uint64_t *card, uint64_t *total, uint64_t *freeb) {
+  static uint32_t t = 0; static uint64_t tot = 0, fr = 0; static bool was = false;
+  if (!sd_ok) { was = false; return false; }
+  if (!was || !t || millis() - t > 10000) { t = millis(); tot = SD_MMC.totalBytes(); uint64_t u = SD_MMC.usedBytes(); fr = tot > u ? tot - u : 0; was = true; }
+  *card = SD_MMC.cardSize(); *total = tot; *freeb = fr;
+  return true;
+}
