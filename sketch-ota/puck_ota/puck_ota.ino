@@ -233,6 +233,11 @@ static void pw_before_sleep() {
   music_pause();                        // v25: saves the track + position
 }
 static bool pw_busy() { return ota_active || nu_active || wn_portal_client() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v30: nor while a phone is on the Puck-Setup hotspot (an unused hotspot no longer keeps the puck awake)
+const char *rec_power_note() {   // v52: for the SD diagnostics (a card write can fail when the supply sags)
+  static char b[40];
+  if (!g_bat.ok || !g_bat.present) snprintf(b, sizeof b, "power: USB, no battery"); else snprintf(b, sizeof b, "power: %.2fV %+dmA %s", g_bat.mv / 1000.f, g_bat.ma, g_bat.charging ? "chg" : g_bat.usb ? "usb" : "batt");
+  return b;
+}
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)

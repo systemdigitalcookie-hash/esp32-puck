@@ -9,6 +9,8 @@
 #include "SD_MMC.h"
 #include "sd_test_util.h"
 #include "esp_random.h"
+#include <unistd.h>
+#include <stdio.h>
 #include "esp_log.h"
 #include "esp_err.h"
 #include "ff.h"
@@ -221,6 +223,59 @@ static bool sd_selftest(int *err) {
   if (own) heap_caps_free(b);
   return ok;
 }
+
+// ---------- v52: raw sector probe + POSIX trial, to tell WHERE a failing write test breaks ----------
+// "data compare @0 got 00, ALL ZERO" with the right file size means the data never reached the card, or reads come back as zeros. These two checks
+// go below FatFs (raw sectors through the same SDMMC driver) and beside it (plain stdio with fsync):
+//   raw reads OK + gap write/read OK  -> the bus and the card are fine, the problem is the file system layer (format, exFAT, FAT corruption)
+//   raw gap write reads back zeros    -> the card (or the supply/bus) drops writes, or it is a fake-capacity card
+//   raw reads all zero / error        -> the data lines or the card are bad
+static uint32_t sd_le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+static int sd_nz(const uint8_t *b) { int n = 0; for (int i = 0; i < 512; i++) n += b[i] != 0; return n; }
+extern const char *rec_power_note();   // puck_ota.ino: "batt 3.91V -120mA" / "usb"
+static void sd_raw_probe(const char *tag, char *o, size_t n) {
+  uint8_t *b = (uint8_t *)heap_caps_aligned_alloc(4, 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), *orig = (uint8_t *)heap_caps_aligned_alloc(4, 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!b || !orig) { snprintf(o, n, "%s raw: no buffer", tag); if (b) heap_caps_free(b); if (orig) heap_caps_free(orig); return; }
+  uint32_t N = (uint32_t)SD_MMC.numSectors();
+  bool rd0 = SD_MMC.readRAW(b, 0); int nz0 = rd0 ? sd_nz(b) : -1; bool sig = rd0 && b[510] == 0x55 && b[511] == 0xAA;
+  uint32_t ps = sig ? sd_le32(b + 454) : 0, pz = sig ? sd_le32(b + 458) : 0;
+  char head[72]; snprintf(head, sizeof head, "LBA0 %s nz%d%s part %u+%u of %u", rd0 ? "rd" : "RDERR", nz0, sig ? " 55AA" : " noMBR", (unsigned)ps, (unsigned)pz, (unsigned)N);
+  char smp[40] = ""; uint32_t lbas[3] = {sig ? ps : 1, N / 2, N ? N - 1 : 0};
+  for (int i = 0; i < 3; i++) { bool r = SD_MMC.readRAW(b, lbas[i]); int z = r ? sd_nz(b) : -1; char t[14]; snprintf(t, sizeof t, "%s%s", i ? " " : "", !r ? "ERR" : z ? "nz" : "ZERO"); strncat(smp, t, sizeof smp - strlen(smp) - 1); }
+  char wr[56] = "gapWR skipped";
+  if (sig && ps >= 64) {   // sectors between the MBR and the partition are unused (4 MB gap on SDXC): safe for a write test, original restored
+    uint32_t lba = ps - 4; uint32_t seed = esp_random() | 1u; SdCmp c;
+    bool ro = SD_MMC.readRAW(orig, lba); sd_fill(b, 512, seed);
+    bool w = ro && SD_MMC.writeRAW(b, lba); memset(b, 0, 512); bool r = w && SD_MMC.readRAW(b, lba);
+    if (!ro) snprintf(wr, sizeof wr, "gapWR read-orig ERR");
+    else if (!w) snprintf(wr, sizeof wr, "gapWR write ERR @%u", (unsigned)lba);
+    else if (!r) snprintf(wr, sizeof wr, "gapWR read ERR");
+    else if (sd_compare(b, 512, seed, 0, &c)) snprintf(wr, sizeof wr, "gapWR ok @%u", (unsigned)lba);
+    else snprintf(wr, sizeof wr, "gapWR BAD @%u: exp %02X got %02X %u/512%s", (unsigned)lba, c.exp, c.got, (unsigned)c.bad, c.all_zero ? " ALL ZERO" : "");
+    if (ro) { SD_MMC.writeRAW(orig, lba); }   // restore
+  }
+  snprintf(o, n, "%s raw: %s; sample %s; %s", tag, head, smp, wr);
+  heap_caps_free(b); heap_caps_free(orig);
+}
+// Same test as sd_selftest but through plain stdio with fflush + fsync (no Arduino File layer). Returns true when identical.
+static bool sd_selftest_posix(char *why, size_t wn) {
+  uint32_t TN = 4096; uint8_t *b = (uint8_t *)heap_caps_aligned_alloc(4, TN, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!b) { snprintf(why, wn, "posix: no buffer"); return false; }
+  uint32_t seed = esp_random() | 1u; sd_fill(b, TN, seed); bool ok = false; SdCmp c;
+  remove("/sdcard/_st2.bin");
+  FILE *f = fopen("/sdcard/_st2.bin", "wb");
+  if (!f) snprintf(why, wn, "posix: create errno %d", errno);
+  else {
+    size_t w = fwrite(b, 1, TN, f); fflush(f); fsync(fileno(f)); fclose(f);
+    if (w != TN) snprintf(why, wn, "posix: wrote %u of %u", (unsigned)w, (unsigned)TN);
+    else { memset(b, 0, TN); f = fopen("/sdcard/_st2.bin", "rb");
+      if (!f) snprintf(why, wn, "posix: reopen errno %d", errno);
+      else { size_t r = fread(b, 1, TN, f); fclose(f);
+        if (r != TN) snprintf(why, wn, "posix: read %u of %u", (unsigned)r, (unsigned)TN);
+        else if (!sd_compare(b, TN, seed, 0, &c)) snprintf(why, wn, "posix: @%u exp %02X got %02X%s", (unsigned)c.first, c.exp, c.got, c.all_zero ? " ALL ZERO" : "");
+        else { ok = true; snprintf(why, wn, "posix ok"); } } } }
+  remove("/sdcard/_st2.bin"); heap_caps_free(b); return ok;
+}
 static char sd_mode[16] = "";
 const char *rec_sd_mode() { return sd_mode; }   // v38: "4-bit 20 MHz" etc. of the current mount
 // v41: the IDF's own SD/FatFs error lines (tag + esp_err code) are what says WHY a mount failed; Arduino's begin() only returns false.
@@ -246,7 +301,7 @@ static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 -> 1
   bool pins = SD_MMC.setPins(15, 14, 16, 17, 12, 13);
   if (!pins) { snprintf(rec.sd, sizeof rec.sd, "SD error: setPins failed (pins 15,14,16,17,12,13)"); return false; }
   int lasterr = 0; bool card = false; sd_esp[0] = 0;
-  char hist[100] = "";   // one short entry per failed config: "4b20: data compare @12 exp 5A got 00" (the first 2 are kept)
+  char hist[120] = ""; static char raw_txt[2][150]; bool raw_done[2] = {false, false}; raw_txt[0][0] = raw_txt[1][0] = 0;   // one short entry per failed config: "4b20: data compare @12 exp 5A got 00" (the first 2 are kept)
   int hn = 0;
   for (int pass = 0; pass < 2; pass++) {
     if (pass) { if (!card) break; delay(300); }
@@ -256,12 +311,19 @@ static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 -> 1
       card = true;
       char mode[16]; snprintf(mode, sizeof mode, "%s %d MHz", c.one ? "1-bit" : "4-bit", c.khz / 1000);
       int err = 0, passed = 0, failed = 0; char first_fail[96] = "";
+      uint32_t csz_mb = (uint32_t)(SD_MMC.cardSize() / 1048576ULL);
       for (int t = 0; t < 3; t++) {
         if (sd_selftest(&err)) { passed++; if (!failed) break; }   // first test passed: done (normal case, no extra time)
         else {
           failed++; lasterr = err;
           if (!first_fail[0]) snprintf(first_fail, sizeof first_fail, "%s%s%s", sd_stage, sd_cmp_txt[0] ? " " : "", sd_cmp_txt);
           Serial.printf("[sd] %s test %d failed at \"%s\", errno %d (%s) %s | buf %s%s%s\n", mode, t + 1, sd_stage, err, err ? strerror(err) : "-", sd_esp, sd_caps, sd_cmp_txt[0] ? " | " : "", sd_cmp_txt);
+          if (failed == 1 && !raw_done[c.one]) {   // v52: first failure on this bus width: look below FatFs and beside it
+            raw_done[c.one] = true; char px[80];
+            sd_selftest_posix(px, sizeof px); sd_raw_probe(c.one ? "1b" : "4b", raw_txt[c.one], sizeof raw_txt[0]);
+            snprintf(raw_txt[c.one] + strlen(raw_txt[c.one]), sizeof raw_txt[0] - strlen(raw_txt[c.one]), "; %s; card %u MB", px, (unsigned)csz_mb);
+            Serial.printf("[sd] %s\n", raw_txt[c.one]);
+          }
           delay(50);
         }
       }
@@ -278,8 +340,8 @@ static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 -> 1
   SD_MMC.end();
   if (card) {
     sd_mark_failed();
-    snprintf(rec.sd, sizeof rec.sd, "SD error: %s failed, errno %d (%s)%s%s | buf %s | %s | DMA %uK", sd_stage, lasterr, lasterr ? strerror(lasterr) : "none", sd_esp[0] ? " | " : "", sd_esp, sd_caps, hist,
-             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
+    snprintf(rec.sd, sizeof rec.sd, "SD error: %s failed, errno %d (%s)%s%s | buf %s | %s | %s%s%s | %s | DMA %uK", sd_stage, lasterr, lasterr ? strerror(lasterr) : "none", sd_esp[0] ? " | " : "", sd_esp, sd_caps, hist,
+             raw_txt[0], raw_txt[0][0] && raw_txt[1][0] ? " | " : "", raw_txt[1], rec_power_note(), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
     Serial.printf("[sd] %s\n", rec.sd);
   } else snprintf(rec.sd, sizeof rec.sd, "No SD card%s%s | DMA %uK", sd_esp[0] ? " | mount: " : "", sd_esp, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
   return false;
