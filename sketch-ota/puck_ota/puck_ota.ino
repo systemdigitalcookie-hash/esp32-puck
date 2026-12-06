@@ -4,6 +4,7 @@
 #include "LVGL_Driver.h"
 #include "I2C_Driver.h"
 #include <WiFi.h>
+#include <FFat.h>
 #include <WiFiManager.h>
 #include <WiFiClientSecure.h>
 #include <HTTPUpdate.h>
@@ -290,13 +291,27 @@ static void build_ui() {
   }
 }
 
+// v37: plain-LVGL boot message (no styles needed), drawn immediately
+static void boot_splash(const char *l1, const char *l2) {
+  lv_obj_t *sc = lv_scr_act(); lv_obj_clean(sc);
+  lv_obj_set_style_bg_color(sc, lv_color_hex(0x000000), 0); lv_obj_set_style_bg_opa(sc, LV_OPA_COVER, 0);
+  lv_obj_t *a = lv_label_create(sc); lv_obj_set_style_text_font(a, &lv_font_montserrat_20, 0); lv_obj_set_style_text_color(a, lv_color_hex(0xFFFFFF), 0);
+  lv_label_set_text(a, l1); lv_obj_align(a, LV_ALIGN_CENTER, 0, -16);
+  lv_obj_t *b = lv_label_create(sc); lv_obj_set_style_text_font(b, &lv_font_montserrat_14, 0); lv_obj_set_style_text_color(b, lv_color_hex(0xAAAAAA), 0);
+  lv_obj_set_width(b, 260); lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0); lv_label_set_text(b, l2); lv_obj_align(b, LV_ALIGN_CENTER, 0, 34);
+  lv_refr_now(NULL);
+}
 void setup() {
   pw_boot();   // v19: release the pins the last deep sleep held (backlight etc.)
   Serial.begin(115200);
   rec_reserve_buffers();   // v32: recorder SD write block, before Wi-Fi / LVGL / audio fragment internal RAM (never freed)
-  rec_sd_early_mount();    // v36: SD card before FFat (games hub) and Wi-Fi - the v29 order; see recorder.cpp
   wn_radio_init();   // v27: bring the Wi-Fi radio up first, before the UI/audio take internal RAM (net task then reuses it)
   I2C_Init(); Backlight_Init(); LCD_Init(); Lvgl_Init();
+  boot_splash("Starting...", "");   // v37: something on screen before any slow storage work
+  rec_sd_early_mount();    // v36/v37: SD card before FFat (games hub) - keeps the card on FatFs drive 0; after display init so a slow probe is never a dark screen
+  // v37: a freshly flashed puck (merged.bin) has an unformatted internal FAT partition; formatting 3.9 MB takes about a minute and used to
+  // happen inside build_ui() (games hub save read) with nothing but a dark screen. Do it here, with a message.
+  if (!FFat.begin(false)) { boot_splash("Preparing storage", "First start after flashing.\nThis takes about a minute."); FFat.begin(true); }
   pinMode(9, OUTPUT); digitalWrite(9, LOW);           // speaker amp off
   build_ui();
   music_init();      // v25: music volume / shuffle / repeat / last track from NVS
