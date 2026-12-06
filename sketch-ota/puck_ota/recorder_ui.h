@@ -12,7 +12,7 @@ static char ru_err[80];
 static uint32_t ru_saved_secs = 0;
 static bool ru_sd_fb = false;   // v17: last save fell back from SD to internal flash
 static lv_obj_t *rp_ready, *rp_rec, *rp_saving, *rp_saved, *rp_err;
-static lv_obj_t *r_list, *r_dot, *r_state, *r_timer, *r_bar, *r_pause_btn, *r_pause_lbl, *r_stop_btn, *r_hs = NULL;
+static lv_obj_t *r_list, *r_dot, *r_state, *r_timer, *r_bar, *r_pause_btn, *r_pause_lbl, *r_stop_btn, *r_hs = NULL, *r_hs_idle = NULL;
 static lv_obj_t *r_stage, *r_saved_lbl, *r_err_lbl;
 static RecFile files[40];
 static int nfiles = 0;
@@ -209,8 +209,23 @@ static void refresh_list() {
 
 static void ru_build(lv_obj_t *t0) {
   lv_obj_clear_flag(t0, LV_OBJ_FLAG_SCROLLABLE);
-  // READY: title, record button, recent list
+  // READY (v24): Nosey (animated headset character) is the record button, a small Record pill below, recent list underneath
   rp_ready = ru_panel(t0);
+  int list_y = 151;
+#ifdef HAVE_HEADSET
+  r_hs_idle = lv_img_create(rp_ready); lv_img_set_src(r_hs_idle, &headset_frames[0]); lv_obj_align(r_hs_idle, LV_ALIGN_TOP_MID, 0, 20);
+  lv_obj_add_flag(r_hs_idle, LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(r_hs_idle, ru_rec_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_t *rl; lv_obj_t *rb = ui_btn(rp_ready, 124, 36, "", &rl);
+  lv_label_set_text(rl, "Record");
+  lv_obj_set_style_radius(rb, 18, 0); lv_obj_align(rb, LV_ALIGN_TOP_MID, 0, 174);
+  lv_obj_add_event_cb(rb, ru_rec_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_align(rl, LV_ALIGN_CENTER, 8, 0);
+  lv_obj_t *dot = lv_obj_create(rb); lv_obj_remove_style_all(dot);
+  lv_obj_set_size(dot, 12, 12); lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(dot, lv_color_hex(C_RED), 0);
+  lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(dot, LV_ALIGN_LEFT_MID, 18, 0);
+  list_y = 222;
+#else
   ui_title(rp_ready, "Recorder");
   lv_obj_t *rb = ui_btn(rp_ready, 64, 64, "", NULL);
   lv_obj_set_style_radius(rb, LV_RADIUS_CIRCLE, 0); lv_obj_align(rb, LV_ALIGN_TOP_MID, 0, 58);
@@ -220,9 +235,10 @@ static void ru_build(lv_obj_t *t0) {
   lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(dot, lv_color_hex(C_RED), 0);
   lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE); lv_obj_center(dot);
   lv_obj_t *tl = ui_label(rp_ready, &lv_font_montserrat_12, C_GREY, 0, "Tap to record"); lv_obj_align(tl, LV_ALIGN_TOP_MID, 0, 128);
-  ui_divider(rp_ready, 236, 150);
+#endif
+  ui_divider(rp_ready, 236, list_y - 1);
   r_list = lv_obj_create(rp_ready); lv_obj_remove_style_all(r_list);
-  lv_obj_set_size(r_list, 236, 180); lv_obj_align(r_list, LV_ALIGN_TOP_MID, 0, 151);
+  lv_obj_set_size(r_list, 236, 331 - list_y); lv_obj_align(r_list, LV_ALIGN_TOP_MID, 0, list_y);
   lv_obj_set_flex_flow(r_list, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_scroll_dir(r_list, LV_DIR_VER); lv_obj_set_scrollbar_mode(r_list, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_style_pad_bottom(r_list, 50, 0);
@@ -312,7 +328,14 @@ static void ru_tick(uint32_t now) {
       if (el > 30000 && st == REC_FINALIZING) rec_force_idle("Save timed out. Restart the puck.");
       break;
     case RU_SAVED: if (el > 2000) ru_set(RU_READY); break;
-    case RU_READY: if (!rd && ui_settled && (list_dirty || rec.count != list_seen_count)) refresh_list(); break;   // v16: never mid-swipe
+    case RU_READY:
+#ifdef HAVE_HEADSET
+      // v24: Nosey idles at half speed, only while the Recorder page is on screen and still (no redraw cost elsewhere / mid-swipe)
+      if (r_hs_idle && !rd && ui_settled && lv_tileview_get_tile_act(tv) == lv_obj_get_parent(rp_ready) && now - ru_hs_t >= HEADSET_MS * 2) {
+        ru_hs_t = now; ru_hs_f = (ru_hs_f + 1) % HEADSET_FRAMES; lv_img_set_src(r_hs_idle, &headset_frames[ru_hs_f]);
+      }
+#endif
+      if (!rd && ui_settled && (list_dirty || rec.count != list_seen_count)) refresh_list(); break;   // v16: never mid-swipe
   }
   rd_tick();
 }

@@ -26,7 +26,8 @@ static bool xq_playing = false, xq_stat_done = false;
 static int xq_sel = -1, xq_ntg = 0; static uint8_t xq_tg[XQ_MAXM];
 static int xq_last_from = -1, xq_last_to = -1;
 static void (*xq_exit_cb)(void) = NULL;
-static lv_obj_t *xiangqi_root = NULL, *xq_p_start, *xq_p_play, *xq_board, *xq_status, *xq_row_cont, *xq_row_l[4];
+static lv_obj_t *xiangqi_root = NULL, *xq_p_start, *xq_p_set, *xq_p_play, *xq_board, *xq_status, *xq_set_l[3];
+static GmStart xq_st; static GmPull xq_pull;   // v24: Play + Settings start screen, swipe-down menu
 static lv_obj_t *xq_pc[32], *xq_mk[18], *xq_ring[2], *xq_undo_btn;
 static int8_t xq_pc_sq[32], xq_pc_v[32], xq_pc_hl[32];
 static lv_timer_t *xq_tm = NULL;
@@ -45,7 +46,8 @@ static void xq_save() {
 static void xq_load_file() {
   static XqSave t;
   if (gm_load("/games/xq.dat", &t, sizeof t) && t.magic == XQ_MAGIC) { xq_s = t; if (xq_s.nh > XQ_HMAX) xq_s.nh = XQ_HMAX; }
-  else { memset(&xq_s, 0, sizeof xq_s); xq_s.magic = XQ_MAGIC; }
+  else { memset(&xq_s, 0, sizeof xq_s); xq_s.magic = XQ_MAGIC; xq_s.diff = 1; }
+  if (xq_s.diff > 2) xq_s.diff = 1;
 }
 static inline int xq_px(int c) { return XQ_X0 + XQ_CW * c; }
 static inline int xq_py(int r) { return XQ_Y0 + XQ_CH * r; }
@@ -162,6 +164,7 @@ static void xq_ai_wait_stop() {   // stop a running search (close / new game); t
   xq_ai_busy = false; xq_ai_done = false; xq_ai_cancel = false;
 }
 static void xq_timer_cb(lv_timer_t *) {
+  gm_pull_tick(&xq_pull);
   if (!xq_playing || !xq_ai_busy) return;
   if (!xq_ai_done) {   // small "thinking" indicator
     static uint8_t last = 255; uint8_t ph = (millis() - xq_think_t) / 350 % 4;
@@ -181,28 +184,36 @@ static void xq_new_game(int diff) {
   xq_diff = diff; xq_init(&xq_pos); xq_s.nh = 0; xq_s.has_game = 1; xq_over = 0; xq_stat_done = false; xq_sel = -1; xq_ntg = 0; xq_last_from = xq_last_to = -1;
   xq_save();
 }
-static void xq_show(lv_obj_t *p) { lv_obj_add_flag(xq_p_start, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(xq_p_play, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(p, LV_OBJ_FLAG_HIDDEN); }
+static void xq_show(lv_obj_t *p) { lv_obj_add_flag(xq_p_start, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(xq_p_set, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(xq_p_play, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(p, LV_OBJ_FLAG_HIDDEN); gm_pull_reset(&xq_pull); }
 static void xq_enter_play() {
   xq_playing = true; xq_sync(); xq_marks(); lv_obj_clear_state(xq_undo_btn, LV_STATE_DISABLED); xq_show(xq_p_play);
   if (xq_pos.stm > 0) xq_set_status(xq_in_check(&xq_pos, 1) ? "Check! Your move" : "Your move"); else xq_after_move();   // AI to move (saved mid-think) -> restart its search
 }
 static void xq_start_refresh() {
-  char b[40];
-  for (int d = 0; d < 3; d++) { snprintf(b, sizeof b, "W %u  L %u", xq_s.wins[d], xq_s.losses[d]); lv_label_set_text(xq_row_l[d], b); }
-  if (xq_s.has_game) { snprintf(b, sizeof b, "%s, move %u", XQ_NAME[xq_s.diff % 3], (unsigned)(xq_s.nh / 2 + 1)); lv_label_set_text(xq_row_l[3], b); lv_obj_clear_flag(xq_row_cont, LV_OBJ_FLAG_HIDDEN); }
-  else lv_obj_add_flag(xq_row_cont, LV_OBJ_FLAG_HIDDEN);
+  char b[64]; int d = xq_diff;
+  if (xq_s.has_game) snprintf(b, sizeof b, "%s - saved game, move %u\nW %u  L %u  D %u", XQ_NAME[d], (unsigned)(xq_s.nh / 2 + 1), xq_s.wins[d], xq_s.losses[d], xq_s.draws[d]);
+  else snprintf(b, sizeof b, "%s - you play Red\nW %u  L %u  D %u", XQ_NAME[d], xq_s.wins[d], xq_s.losses[d], xq_s.draws[d]);
+  lv_label_set_text(xq_st.info, b); lv_label_set_text(xq_st.play_l, xq_s.has_game ? "Continue" : "New game");
+  lv_label_set_text(xq_set_l[0], XQ_NAME[d]);
+  snprintf(b, sizeof b, "W %u  L %u", xq_s.wins[d], xq_s.losses[d]); lv_label_set_text(xq_set_l[1], b);
+  lv_label_set_text(xq_set_l[2], xq_s.has_game ? "discard saved" : "");
 }
-static void xq_row_cb(lv_event_t *e) {
-  int d = (int)(intptr_t)lv_event_get_user_data(e);
-  if (d == 3) {   // continue
-    if (!xq_s.has_game) return;
-    xq_ai_wait_stop();
-    memcpy(xq_pos.b, xq_s.board, 90); xq_pos.stm = xq_s.stm ? 1 : -1; xq_find_kings(&xq_pos); xq_diff = xq_s.diff % 3;
-    xq_over = 0; xq_stat_done = false; xq_sel = -1; xq_ntg = 0; memset(xq_hh, 0, sizeof xq_hh);
-    if (xq_s.nh) { xq_last_from = xq_s.hist[xq_s.nh - 1].from; xq_last_to = xq_s.hist[xq_s.nh - 1].to; } else xq_last_from = xq_last_to = -1;
-  } else xq_new_game(d);
-  xq_enter_play();
+static void xq_continue() {
+  xq_ai_wait_stop();
+  memcpy(xq_pos.b, xq_s.board, 90); xq_pos.stm = xq_s.stm ? 1 : -1; xq_find_kings(&xq_pos);
+  xq_over = 0; xq_stat_done = false; xq_sel = -1; xq_ntg = 0; memset(xq_hh, 0, sizeof xq_hh);
+  if (xq_s.nh) { xq_last_from = xq_s.hist[xq_s.nh - 1].from; xq_last_to = xq_s.hist[xq_s.nh - 1].to; } else xq_last_from = xq_last_to = -1;
 }
+static void xq_play_cb(lv_event_t *e) { if (xq_s.has_game) xq_continue(); else xq_new_game(xq_diff); xq_enter_play(); }
+static void xq_set_cb(lv_event_t *e) {   // Settings rows
+  int id = (int)(intptr_t)lv_event_get_user_data(e);
+  if (id == 0) { xq_diff = (xq_diff + 1) % 3; xq_s.diff = (uint8_t)xq_diff; xq_s.magic = XQ_MAGIC; gm_save("/games/xq.dat", &xq_s, sizeof xq_s); }   // applies to the saved game too
+  else if (id == 2) { xq_new_game(xq_diff); xq_enter_play(); return; }
+  xq_start_refresh();
+}
+static void xq_settings_cb(lv_event_t *e) { xq_start_refresh(); xq_show(xq_p_set); }
+static void xq_set_done_cb(lv_event_t *e) { xq_start_refresh(); xq_show(xq_p_start); }
+static void xq_pull_new_cb(lv_event_t *e) { xq_new_game(xq_diff); xq_enter_play(); }
 static void xq_exit_btn_cb(lv_event_t *e) { void (*cb)(void) = xq_exit_cb; if (cb) cb(); }   // hub closes us from an async call
 static void xq_menu_cb(lv_event_t *e) {
   xq_ai_wait_stop();
@@ -253,15 +264,15 @@ void xiangqi_open(lv_obj_t *parent, void (*on_exit)(void)) {
   lv_obj_set_size(xiangqi_root, 360, 360); lv_obj_set_pos(xiangqi_root, 0, 0); lv_obj_clear_flag(xiangqi_root, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(xiangqi_root, lv_color_hex(C_BG), 0); lv_obj_set_style_bg_opa(xiangqi_root, LV_OPA_COVER, 0);
 
-  // ---- start: difficulty list ----
+  // ---- start: big Play + Settings (v24) ----
+  xq_diff = xq_s.diff % 3;
   xq_p_start = gm_panel(xiangqi_root);
-  ui_title(xq_p_start, "Chinese chess"); ui_divider(xq_p_start, 220, 62);
-  lv_obj_t *list = lv_obj_create(xq_p_start); lv_obj_remove_style_all(list); lv_obj_set_size(list, 240, 196); lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 66);
-  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN); lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLLABLE);
-  xq_row_cont = gm_row(list, "Continue", 3, xq_row_cb, &xq_row_l[3]);
-  for (int d = 0; d < 3; d++) gm_row(list, XQ_NAME[d], d, xq_row_cb, &xq_row_l[d]);
-  lv_obj_t *bk = ui_btn(xq_p_start, 80, 28, "Back", NULL); lv_obj_align(bk, LV_ALIGN_TOP_MID, 0, 292);
-  lv_obj_add_event_cb(bk, xq_exit_btn_cb, LV_EVENT_CLICKED, NULL);
+  gm_start_build(&xq_st, xq_p_start, "Chinese chess", "Tap a piece, then a dot. In a game, swipe down from the top for the menu.", xq_play_cb, xq_settings_cb, xq_exit_btn_cb);
+  lv_obj_align(xq_st.info, LV_ALIGN_TOP_MID, 0, 68); lv_obj_align(xq_st.hint, LV_ALIGN_TOP_MID, 0, 238);
+  { lv_obj_t *pb = lv_obj_get_parent(xq_st.play_l); lv_obj_align(pb, LV_ALIGN_TOP_MID, 0, 112); }
+  xq_p_set = gm_panel(xiangqi_root);
+  { lv_obj_t *list = gm_settings_build(xq_p_set, "Chess settings", xq_set_done_cb);
+    gm_row(list, "Difficulty", 0, xq_set_cb, &xq_set_l[0]); gm_row(list, "Record", 1, xq_set_cb, &xq_set_l[1]); gm_row(list, "New game", 2, xq_set_cb, &xq_set_l[2]); }
 
   // ---- play ----
   xq_p_play = gm_panel(xiangqi_root);
@@ -280,9 +291,10 @@ void xiangqi_open(lv_obj_t *parent, void (*on_exit)(void)) {
   for (int i = 0; i < 18; i++) { xq_mk[i] = gm_box(xq_p_play, 0, 0, 10, 10, 0x4A7BD0, LV_RADIUS_CIRCLE, 0, C_RED); lv_obj_set_style_border_color(xq_mk[i], lv_color_hex(C_RED), 0); lv_obj_add_flag(xq_mk[i], LV_OBJ_FLAG_HIDDEN); }
   xq_status = ui_label(xq_p_play, &lv_font_montserrat_14, C_TEXT, 150, ""); lv_obj_align(xq_status, LV_ALIGN_TOP_MID, 0, 17);
   lv_label_set_long_mode(xq_status, LV_LABEL_LONG_DOT);
-  xq_undo_btn = ui_btn(xq_p_play, 64, 26, "Undo", NULL); lv_obj_align(xq_undo_btn, LV_ALIGN_TOP_MID, -36, 318); lv_obj_add_event_cb(xq_undo_btn, xq_undo_cb, LV_EVENT_CLICKED, NULL);
-  lv_obj_t *mb = ui_btn(xq_p_play, 64, 26, "Menu", NULL); lv_obj_align(mb, LV_ALIGN_TOP_MID, 36, 318); lv_obj_add_event_cb(mb, xq_menu_cb, LV_EVENT_CLICKED, NULL);
-  lv_obj_set_style_opa(xq_undo_btn, LV_OPA_40, LV_STATE_DISABLED); lv_obj_set_style_text_font(xq_undo_btn, &lv_font_montserrat_12, 0); lv_obj_set_style_text_font(mb, &lv_font_montserrat_12, 0);
+  xq_undo_btn = ui_btn(xq_p_play, 72, 26, LV_SYMBOL_LEFT " Undo", NULL); lv_obj_align(xq_undo_btn, LV_ALIGN_TOP_MID, 0, 318); lv_obj_add_event_cb(xq_undo_btn, xq_undo_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_set_style_opa(xq_undo_btn, LV_OPA_40, LV_STATE_DISABLED); lv_obj_set_style_text_font(xq_undo_btn, &lv_font_montserrat_12, 0);
+  gm_pull_build(&xq_pull, xq_p_play);   // v24: Menu / New / Exit appear on a swipe down from the top edge; Undo stays at the bottom
+  gm_pull_btn(&xq_pull, 60, "Menu", xq_menu_cb); gm_pull_btn(&xq_pull, 60, "New", xq_pull_new_cb); gm_pull_btn(&xq_pull, 60, "Exit", xq_exit_btn_cb);
 
   xq_tm = lv_timer_create(xq_timer_cb, 100, NULL);
   xq_start_refresh(); xq_show(xq_p_start);

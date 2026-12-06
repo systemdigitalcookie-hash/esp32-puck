@@ -7,12 +7,13 @@
 #include "game_sudoku.h"
 #include "game_poker.h"      // v22
 #include "game_xiangqi.h"    // v22
+#include "games_icons.h"     // v24: 28x28 2-bit icons (tools_icons.py)
 
-struct GhGame { const char *name, *glyph; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); };
+struct GhGame { const char *name; const lv_img_dsc_t *icon; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); };
 static const GhGame gh_games[3] = {
-  { "Sudoku", LV_SYMBOL_LIST, sudoku_open, sudoku_close },
-  { "Poker", LV_SYMBOL_SHUFFLE, poker_open, poker_close },
-  { "Chinese chess", LV_SYMBOL_PLAY, xiangqi_open, xiangqi_close },
+  { "Sudoku", &ic_sudoku, sudoku_open, sudoku_close },
+  { "Poker", &ic_poker, poker_open, poker_close },
+  { "Chinese chess", &ic_xiangqi, xiangqi_open, xiangqi_close },
 };
 #define GH_N 3
 static lv_obj_t *gh_sub[GH_N], *gh_cont = NULL;
@@ -104,7 +105,7 @@ static void gh_build(lv_obj_t *t) {
     lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0); lv_obj_set_style_border_width(r, i < GH_N - 1 ? 1 : 0, 0);
     lv_obj_set_style_border_color(r, lv_color_hex(C_DIV), 0);
     lv_obj_add_event_cb(r, gh_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    lv_obj_t *ic = ui_label(r, &lv_font_montserrat_16, C_GREY, 0, gh_games[i].glyph); lv_obj_align(ic, LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_t *ic = lv_img_create(r); lv_img_set_src(ic, gh_games[i].icon); lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(ic, LV_ALIGN_LEFT_MID, 10, 0);
     lv_obj_t *ti = ui_label(r, &lv_font_montserrat_16, C_TEXT, 0, gh_games[i].name);
     lv_obj_set_style_text_align(ti, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(ti, LV_ALIGN_TOP_LEFT, 48, 8);
     gh_sub[i] = ui_label(r, &lv_font_montserrat_12, C_GREY, 190, "");

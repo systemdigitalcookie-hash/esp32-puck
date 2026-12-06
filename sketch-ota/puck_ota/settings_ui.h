@@ -350,6 +350,8 @@ static void sub_open(int kind) {
       { lv_obj_t *t = ui_btn(sub, 150, 36, "Check update", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 212); lv_obj_add_event_cb(t, btn_cb, LV_EVENT_CLICKED, NULL); }
       ota_lbl = ui_label(sub, &lv_font_montserrat_12, C_GREY, 220, status_txt);   // wraps to 3 lines: progress %, or the real error + RSSI + free RAM
       lv_label_set_long_mode(ota_lbl, LV_LABEL_LONG_WRAP); lv_obj_align(ota_lbl, LV_ALIGN_TOP_MID, 0, 254);
+      { const esp_partition_t *rp = esp_ota_get_running_partition();   // v24: 6 MB slots; a puck still on the old 3 MB table (OTA'd) says so
+        if (rp && rp->size < 0x500000 && !ota_active) { lv_label_set_text(ota_lbl, "Old layout: USB flash recommended"); lv_obj_set_style_text_color(ota_lbl, lv_color_hex(C_RED), 0); } }
       break;
   }
   sub_refresh();

@@ -92,6 +92,7 @@ static int ota_once() {
   }
   tl = c.lastError(eb, sizeof eb);
   snprintf(ota_err, sizeof ota_err, "%s (%d%s)", hu.getLastErrorString().c_str(), hu.getLastError(), tl ? ", tls" : "");
+  if (hu.getLastError() == HTTP_UE_TOO_LESS_SPACE) snprintf(ota_err, sizeof ota_err, "Too big for this flash layout - USB flash merged.bin");   // v24: 6 MB image vs old 3 MB slot
   Serial.printf("[ota] update failed: %s tls=%d %s\n", ota_err, tl, eb);
   return 2;
 }
@@ -188,7 +189,7 @@ static void time_tick() {
   if (now > (time_t)EPOCH_2026) {
     struct tm t; localtime_r(&now, &t);
     strftime(tb, sizeof tb, "%H:%M", &t); strftime(db, sizeof db, "%a, %d %b %Y", &t);
-    snprintf(sb, sizeof sb, "Kuala Lumpur%s%s", strcmp(time_src, "none") ? " - " : "", strcmp(time_src, "none") ? time_src : "");
+    sb[0] = 0;   // v24: no clock-source text on the Clock page (time_src is still tracked)
   } else { strcpy(tb, "--:--"); strcpy(db, "Not set"); strcpy(sb, "Settings > Date & time"); }
   ui_set_text(lbl_clock, tb); ui_set_text(lbl_date, db); ui_set_text(lbl_tsrc, sb);   // v16: no redraw when unchanged
   { char bb[32]; bat_icon_text(bb, sizeof bb); ui_set_text(lbl_bat, bb);   // v19
@@ -252,6 +253,7 @@ static void build_ui() {
 
   // ---------- page 3: settings (Android-style list) ----------
   settings_build(t3);
+  lv_obj_set_tile_id(tv, PG_CLOCK, 0, LV_ANIM_OFF);   // v24: boot / deep-sleep wake lands on the Clock page (Recorder is one swipe right)
 
   // ---------- page dots ----------
   for (int i = 0; i < NPAGES; i++) {

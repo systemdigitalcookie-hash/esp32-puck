@@ -119,6 +119,13 @@ static void pk_post(PkGame *g, int i, int amt) {
   q->chips -= amt; q->bet += amt; q->tot += amt; if (q->chips == 0) q->allin = true;
 }
 // seats with chips are dealt in; others sit out (folded). Returns false if fewer than 2 players have chips.
+// money text, always with a dollar sign: $20, $1,000, $12,345,678 (v24)
+static void pk_money(char *o, size_t n, int v) {
+  const char *sg = v < 0 ? "-" : ""; unsigned u = v < 0 ? (unsigned)(-(long)v) : (unsigned)v;
+  if (u >= 1000000u) snprintf(o, n, "%s$%u,%03u,%03u", sg, u / 1000000u, (u / 1000u) % 1000u, u % 1000u);
+  else if (u >= 1000u) snprintf(o, n, "%s$%u,%03u", sg, u / 1000u, u % 1000u);
+  else snprintf(o, n, "%s$%u", sg, u);
+}
 static bool pk_new_hand(PkGame *g) {
   int with = 0; for (int i = 0; i < g->n; i++) if (g->p[i].chips > 0) with++;
   if (with < 2) return false;
@@ -131,7 +138,7 @@ static bool pk_new_hand(PkGame *g) {
   if (with == 2) { sb = d; bb = pk_next(g, d, false); }     // heads-up: dealer posts the small blind
   else { sb = pk_next(g, d, false); bb = pk_next(g, sb, false); }
   pk_post(g, sb, PK_SB); pk_post(g, bb, PK_BB); g->cur_bet = PK_BB;
-  snprintf(g->p[sb].last, sizeof g->p[sb].last, "SB %d", g->p[sb].bet); snprintf(g->p[bb].last, sizeof g->p[bb].last, "BB %d", g->p[bb].bet);
+  { char m[16]; pk_money(m, sizeof m, g->p[sb].bet); snprintf(g->p[sb].last, sizeof g->p[sb].last, "SB %s", m); pk_money(m, sizeof m, g->p[bb].bet); snprintf(g->p[bb].last, sizeof g->p[bb].last, "BB %s", m); }
   g->cur = pk_next(g, bb, true);
   return true;
 }
@@ -159,7 +166,6 @@ static void pk_deal_street(PkGame *g) {
   int add = g->street == 1 ? 3 : 1; g->dpos++;               // burn
   for (int k = 0; k < add; k++) g->board[g->nb++] = g->deck[g->dpos++];
 }
-static void pk_money(char *o, size_t n, int v) { if (v >= 1000) snprintf(o, n, "%d,%03d", v / 1000, v % 1000); else snprintf(o, n, "%d", v); }
 static void pk_showdown(PkGame *g) {
   g->over = true; g->showdown = pk_alive(g) > 1; g->cur = -1;
   uint32_t score[PK_MAXP] = {0};
@@ -218,10 +224,12 @@ static void pk_act(PkGame *g, int i, int kind, int amount) {
     pk_post(g, i, add);
     if (to - old >= g->min_raise) { g->min_raise = to - old; for (int k = 0; k < g->n; k++) if (k != i) g->p[k].acted = false; }   // full raise reopens the action
     g->cur_bet = to; g->raises++;
-    if (q->allin) snprintf(q->last, sizeof q->last, "All-in %d", q->bet); else snprintf(q->last, sizeof q->last, "%s %d", old ? "Raise" : "Bet", q->bet);
+    char m[16]; pk_money(m, sizeof m, q->bet);
+    if (q->allin) snprintf(q->last, sizeof q->last, "All-in %s", m); else snprintf(q->last, sizeof q->last, "%s %s", old ? "Raise" : "Bet", m);
   } else {
     int c = pk_to_call(g, i); pk_post(g, i, c);
-    if (c == 0) snprintf(q->last, sizeof q->last, "Check"); else if (q->allin) snprintf(q->last, sizeof q->last, "All-in %d", q->bet); else snprintf(q->last, sizeof q->last, "Call %d", c);
+    char m[16]; pk_money(m, sizeof m, q->allin ? q->bet : c);
+    if (c == 0) snprintf(q->last, sizeof q->last, "Check"); else if (q->allin) snprintf(q->last, sizeof q->last, "All-in %s", m); else snprintf(q->last, sizeof q->last, "Call %s", m);
   }
   q->acted = true;
   if (pk_alive(g) <= 1) { pk_showdown(g); return; }

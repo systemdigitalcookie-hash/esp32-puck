@@ -7,7 +7,7 @@ Firmware: Waveshare LVGL demo + Wi-Fi captive portal (WiFiManager) + HTTPS OTA f
 
 Toolchain: arduino-cli 1.6.0, `esp32:esp32@3.2.0` (Waveshare needs >= 3.2.0), WiFiManager 2.0.17, Waveshare bundled libs (lvgl 8.3.x etc.).
 FQBN: `esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=cdc,FlashMode=qio,USBMode=hwcdc`
-(16 MB flash, OPI PSRAM, two 3 MB OTA app slots.)
+(16 MB flash, OPI PSRAM.) Since v24 the real layout comes from `sketch-ota/puck_ota/partitions.csv` (arduino-cli copies a sketch-folder partitions.csv over the scheme): app0 6 MB @0x10000, app1 6 MB @0x610000, ffat 3.9 MB @0xC10000 (label `ffat`, FFat.begin(true) formats it on first boot), nvs/otadata/coredump unchanged. The `app3M_fat9M_16MB` scheme stays in the FQBN only as a 3 MB size guard, so images still fit an old-layout puck. A partition table cannot change over OTA: going from <=v23 to v24 needs one USB flash of merged.bin at 0x0 (this erases the whole flash: Wi-Fi, settings and internal recordings/saves). An old-layout puck that gets v24+ by OTA still runs and shows "Old layout: USB flash recommended" in Settings > About; an image bigger than the slot is refused by the updater ("Too big for this flash layout").
 
 ## 1. First flash (MacBook, USB-C) - once
 1. Download `merged.bin` from the latest release: https://github.com/systemdigitalcookie-hash/esp32-puck/releases/latest/download/merged.bin
@@ -112,3 +112,8 @@ Games page = Sudoku, Poker and Chinese chess (Flappy/Snake removed in v20). Logi
 
 ## v23 OTA fix
 v22 "update failed" = version check and download shared one TLS client; release-assets keeps the connection alive, so the firmware request (Host: github.com) went to the wrong server (HTTP 500). Each request now uses its own client. Settings > Storage shows FAT/RAM/PSRAM/app slot; About shows Wi-Fi dBm, progress % and real errors.
+
+## v24
+USB release: 6 MB / 6 MB / 3.9 MB FAT repartition (see above). Poker money shows $; game Menu is hidden and appears on a swipe down from the top edge
+(Menu/Exit, chess also New; Undo stays at the bottom); Poker and Chinese chess open on a big Play + Settings screen (difficulty / opponents saved);
+Clock is the boot page; no clock-source text; Nosey (headset character) is the Recorder idle screen (tap him or Record); new Games icons (tools_icons.py).
