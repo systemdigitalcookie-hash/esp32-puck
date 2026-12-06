@@ -82,19 +82,28 @@ static void sudoku_generate(int diff, uint8_t *sol, uint8_t *giv) {
 }
 
 #ifndef SUDOKU_LOGIC_ONLY
-#define SDK_BX 63
-#define SDK_BY 44
-#define SDK_CS 26
+// v47 layout (edge-tap rule, ui_safe_tap.h): board 198 px (22 px cells, view only) with 66x66 box hit areas; zoom view = 3x3 of 44 px cells + 5x2 pad of 44 px
+#define SDK_BX 81
+#define SDK_BY 72
+#define SDK_CS 22
+#define SDK_BOXW 66
+#define SDK_BW 198
+#define SDK_ZX 114
+#define SDK_ZY 48
+#define SDK_ZC 44
+#define SDK_PX 70
+#define SDK_PY 184
 #define SDK_SEL  0xBBD7F0
 #define SDK_SAME 0xDCEBF7
 #define SDK_PEER 0xF1F1EF
 #define SDK_BLUE 0x2F6FB3
 struct SdkSave { uint32_t magic; uint32_t secs; uint8_t diff; uint8_t giv[81], sol[81], val[81]; };
-static lv_obj_t *sudoku_root = NULL, *sdk_p_start, *sdk_p_play, *sdk_p_win, *sdk_cell[81], *sdk_cl[81], *sdk_hdr, *sdk_row_cont, *sdk_row_l[4], *sdk_w_time, *sdk_w_best, *sdk_w_new;
+static lv_obj_t *sudoku_root = NULL, *sdk_p_start, *sdk_p_play, *sdk_p_win, *sdk_cell[81], *sdk_cl[81], *sdk_hdr, *sdk_row_cont, *sdk_row_l[4], *sdk_zoom, *sdk_zbody, *sdk_zc[9], *sdk_zcl[9], *sdk_zhdr, *sdk_zpad[10], *sdk_boxhit[9], *sdk_w_time, *sdk_w_best, *sdk_w_new;
 static lv_timer_t *sdk_tm = NULL;
 static void (*sdk_exit_cb)(void) = NULL;
 static uint8_t sdk_sol[81], sdk_giv[81], sdk_val[81];
 static uint32_t sdk_c_bg[81], sdk_c_fg[81]; static uint8_t sdk_c_v[81];
+static uint32_t sdk_zc_bg[9], sdk_zc_fg[9]; static uint8_t sdk_zc_v[9]; static int sdk_zbox = -1;   // zoom view: box shown (-1 = whole board)
 static int sdk_diff = 0, sdk_sel = -1; static uint32_t sdk_secs = 0; static bool sdk_playing = false;
 static const char *SDK_NAME[3] = {"Easy", "Medium", "Hard"};
 static const char *SDK_KEY[3] = {"sdk_e", "sdk_m", "sdk_h"};
@@ -128,6 +137,19 @@ static bool sdk_load() {
 static void sdk_hdr_update() {
   char t[16], b[32]; sdk_fmt(t, sizeof t, sdk_secs); snprintf(b, sizeof b, "%s  %s", SDK_NAME[sdk_diff], t);
   lv_label_set_text(sdk_hdr, b);
+  if (sdk_zbox >= 0) { char z[40]; snprintf(z, sizeof z, "%s  %s  -  box %d", SDK_NAME[sdk_diff], t, sdk_zbox + 1); lv_label_set_text(sdk_zhdr, z); }
+}
+static inline int sdk_zcell(int box, int j) { return (box / 3) * 27 + (j / 3) * 9 + (box % 3) * 3 + j % 3; }
+static void sdk_card_paint() {   // zoom view: the 9 big cells of the chosen box
+  int sv = sdk_sel >= 0 ? sdk_val[sdk_sel] : 0;
+  for (int j = 0; j < 9; j++) {
+    int i = sdk_zcell(sdk_zbox, j); uint32_t bg = 0xFFFFFF;
+    if (i == sdk_sel) bg = SDK_SEL; else if (sv && sdk_val[i] == sv) bg = SDK_SAME;
+    uint32_t fg = sdk_giv[i] ? C_TEXT : (sdk_val[i] == sdk_sol[i] ? SDK_BLUE : C_RED);
+    if (bg != sdk_zc_bg[j]) { sdk_zc_bg[j] = bg; lv_obj_set_style_bg_color(sdk_zc[j], lv_color_hex(bg), 0); }
+    if (fg != sdk_zc_fg[j]) { sdk_zc_fg[j] = fg; lv_obj_set_style_text_color(sdk_zcl[j], lv_color_hex(fg), 0); }
+    if (sdk_val[i] != sdk_zc_v[j]) { sdk_zc_v[j] = sdk_val[i]; char b[2] = { (char)('0' + sdk_val[i]), 0 }; lv_label_set_text(sdk_zcl[j], sdk_val[i] ? b : ""); }
+  }
 }
 static void sdk_paint() {   // only touches cells whose look changed
   int sr = sdk_sel >= 0 ? sdk_sel / 9 : -1, sc = sdk_sel >= 0 ? sdk_sel % 9 : -1, sb = sdk_sel >= 0 ? sdk_box(sdk_sel) : -1;
@@ -147,6 +169,7 @@ static void sdk_paint() {   // only touches cells whose look changed
       if (sdk_val[i]) { char b[2] = { (char)('0' + sdk_val[i]), 0 }; lv_label_set_text(sdk_cl[i], b); } else lv_label_set_text(sdk_cl[i], "");
     }
   }
+  if (sdk_zbox >= 0) sdk_card_paint();
 }
 static void sdk_start_refresh() {
   char t[16], b[40];
@@ -157,8 +180,9 @@ static void sdk_show(lv_obj_t *p) {
   lv_obj_add_flag(sdk_p_start, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(sdk_p_play, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(sdk_p_win, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(p, LV_OBJ_FLAG_HIDDEN);
 }
+static void sdk_zoom_hide() { sdk_zbox = -1; lv_obj_add_flag(sdk_zoom, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(sdk_hdr, LV_OBJ_FLAG_HIDDEN); }
 static void sdk_enter_play() {
-  sdk_playing = true; sdk_sel = -1;
+  sdk_playing = true; sdk_sel = -1; sdk_zoom_hide();
   for (int i = 0; i < 81; i++) { sdk_c_bg[i] = 0xFFFFFFF; sdk_c_fg[i] = 0xFFFFFFF; sdk_c_v[i] = 255; }
   sdk_paint(); sdk_hdr_update(); sdk_show(sdk_p_play); lv_timer_resume(sdk_tm);
 }
@@ -174,7 +198,7 @@ static void sdk_row_cb(lv_event_t *e) {
   sdk_enter_play();
 }
 static void sdk_win() {
-  sdk_playing = false; lv_timer_pause(sdk_tm); sdk_save_clear();
+  sdk_playing = false; lv_timer_pause(sdk_tm); sdk_save_clear(); sdk_zoom_hide();
   uint32_t b = sdk_best(sdk_diff); bool nb = (b == 0 || sdk_secs < b);
   if (nb) { Preferences p; if (p.begin("games", false)) { p.putUInt(SDK_KEY[sdk_diff], sdk_secs); p.end(); } b = sdk_secs; }
   char t[16], s[32]; sdk_fmt(t, sizeof t, sdk_secs); lv_label_set_text(sdk_w_time, t);
@@ -182,7 +206,21 @@ static void sdk_win() {
   if (nb) lv_obj_clear_flag(sdk_w_new, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(sdk_w_new, LV_OBJ_FLAG_HIDDEN);
   sdk_show(sdk_p_win);
 }
-static void sdk_cell_cb(lv_event_t *e) { if (!sdk_playing) return; sdk_sel = (int)(intptr_t)lv_event_get_user_data(e); sdk_paint(); }
+static void sdk_zoom_to(int box) {   // show box `box` (0..8) as 3x3 big cells; selects its first empty cell unless the selection is already inside it
+  if (box < 0) box = 8; if (box > 8) box = 0;
+  bool was = sdk_zbox >= 0; sdk_zbox = box;
+  if (sdk_sel < 0 || sdk_box(sdk_sel) != box) { int pick = sdk_zcell(box, 0); for (int j = 0; j < 9; j++) { int i = sdk_zcell(box, j); if (!sdk_giv[i] && sdk_val[i] != sdk_sol[i]) { pick = i; break; } } sdk_sel = pick; }
+  for (int j = 0; j < 9; j++) { sdk_zc_bg[j] = 0xFFFFFFF; sdk_zc_fg[j] = 0xFFFFFFF; sdk_zc_v[j] = 255; }
+  lv_obj_clear_flag(sdk_zoom, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(sdk_hdr, LV_OBJ_FLAG_HIDDEN); sdk_paint(); sdk_hdr_update();
+  if (!was) { lv_anim_t a; lv_anim_init(&a); lv_anim_set_var(&a, sdk_zbody); lv_anim_set_values(&a, 22, 0); lv_anim_set_time(&a, 140);   // small slide-up as the box zooms in
+              lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_style_translate_y((lv_obj_t *)o, v, 0); }); lv_anim_set_path_cb(&a, lv_anim_path_ease_out); lv_anim_start(&a); }
+}
+static void sdk_box_cb(lv_event_t *e) { if (!sdk_playing) return; sdk_zoom_to((int)(intptr_t)lv_event_get_user_data(e)); }
+static void sdk_zcell_cb(lv_event_t *e) { if (!sdk_playing || sdk_zbox < 0) return; sdk_sel = sdk_zcell(sdk_zbox, (int)(intptr_t)lv_event_get_user_data(e)); sdk_paint(); }
+static void sdk_znav_cb(lv_event_t *e) {   // 0 previous box, 1 next box, 2 back to the board
+  int k = (int)(intptr_t)lv_event_get_user_data(e); if (!sdk_playing || sdk_zbox < 0) return;
+  if (k == 2) { sdk_zoom_hide(); sdk_paint(); } else sdk_zoom_to(sdk_zbox + (k ? 1 : -1));
+}
 static void sdk_set(int v) {
   if (!sdk_playing || sdk_sel < 0 || sdk_giv[sdk_sel]) return;
   sdk_val[sdk_sel] = v; sdk_paint();
@@ -191,7 +229,7 @@ static void sdk_set(int v) {
 }
 static void sdk_pad_cb(lv_event_t *e) { sdk_set((int)(intptr_t)lv_event_get_user_data(e)); }
 static void sdk_play_back_cb(lv_event_t *e) {
-  sdk_save(); sdk_playing = false; lv_timer_pause(sdk_tm); sdk_start_refresh(); sdk_show(sdk_p_start);
+  sdk_save(); sdk_playing = false; sdk_zoom_hide(); lv_timer_pause(sdk_tm); sdk_start_refresh(); sdk_show(sdk_p_start);
 }
 static void sdk_menu_cb(lv_event_t *e) { sdk_start_refresh(); sdk_show(sdk_p_start); }
 static void sdk_exit_btn_cb(lv_event_t *e) { void (*cb)(void) = sdk_exit_cb; if (cb) cb(); }   // hub closes us from an async call
@@ -221,7 +259,7 @@ static lv_obj_t *sdk_rect(lv_obj_t *p, int x, int y, int w, int h, uint32_t col)
   return o;
 }
 static lv_obj_t *sdk_row(lv_obj_t *list, const char *name, int id, lv_obj_t **sub) {
-  lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 240, 46);
+  lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 200, 46);   // v47: 200 wide, 4 rows y 70..254: inside the safe circle
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(r, lv_color_hex(C_BG), 0);
   lv_obj_set_style_bg_color(r, lv_color_hex(C_PRESS), LV_STATE_PRESSED);
@@ -241,47 +279,78 @@ void sudoku_open(lv_obj_t *parent, void (*on_exit)(void)) {
   // ---- start: difficulty list ----
   sdk_p_start = sdk_panel(sudoku_root);
   ui_title(sdk_p_start, "Sudoku"); ui_divider(sdk_p_start, 220, 62);
-  lv_obj_t *list = lv_obj_create(sdk_p_start); lv_obj_remove_style_all(list); lv_obj_set_size(list, 240, 196); lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 66);
+  lv_obj_t *list = lv_obj_create(sdk_p_start); lv_obj_remove_style_all(list); lv_obj_set_size(list, 200, 188); lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 70);
   lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN); lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLLABLE);
   sdk_row_cont = sdk_row(list, "Continue", 3, NULL);
   static const char *nm[3] = {"Easy", "Medium", "Hard"};
   for (int d = 0; d < 3; d++) sdk_row(list, nm[d], d, &sdk_row_l[d]);
-  lv_obj_t *bk = ui_btn(sdk_p_start, 80, 28, "Back", NULL); lv_obj_align(bk, LV_ALIGN_TOP_MID, 0, 292);
+  lv_obj_t *bk = ui_btn(sdk_p_start, 94, 32, "Back", NULL); lv_obj_align(bk, LV_ALIGN_TOP_MID, 0, 282);
   lv_obj_add_event_cb(bk, sdk_exit_btn_cb, LV_EVENT_CLICKED, NULL);
 
-  // ---- play ----
+  // ---- play (v47: board is view-only; tap a box -> zoom view with 44 px cells + a big number pad, all inside the safe circle) ----
   sdk_p_play = sdk_panel(sudoku_root);
-  sdk_hdr = ui_label(sdk_p_play, &lv_font_montserrat_14, C_TEXT, 0, ""); lv_obj_set_style_text_align(sdk_hdr, LV_TEXT_ALIGN_LEFT, 0); lv_obj_set_pos(sdk_hdr, 104, 24);
-  lv_obj_t *er = ui_btn(sdk_p_play, 56, 22, "Erase", NULL); lv_obj_set_pos(er, 204, 20); lv_obj_set_style_text_font(er, &lv_font_montserrat_12, 0);
-  lv_obj_add_event_cb(er, sdk_pad_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
-  for (int i = 0; i < 81; i++) {
+  sdk_hdr = ui_label(sdk_p_play, &lv_font_montserrat_14, C_TEXT, 0, ""); lv_obj_align(sdk_hdr, LV_ALIGN_TOP_MID, 0, 28);
+  { lv_obj_t *h = ui_label(sdk_p_play, &lv_font_montserrat_12, C_GREY, 0, "Tap a box to zoom in"); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 50); }
+  for (int i = 0; i < 81; i++) {   // the 81 cells are only drawn here; taps go to the 9 box hit areas below
     lv_obj_t *c = lv_obj_create(sdk_p_play); lv_obj_remove_style_all(c);
     lv_obj_set_pos(c, SDK_BX + (i % 9) * SDK_CS, SDK_BY + (i / 9) * SDK_CS); lv_obj_set_size(c, SDK_CS, SDK_CS);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(c, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_border_side(c, (lv_border_side_t)(LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_BOTTOM), 0);
     lv_obj_set_style_border_width(c, 1, 0); lv_obj_set_style_border_color(c, lv_color_hex(C_LINE), 0);
-    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(c, sdk_cell_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    lv_obj_clear_flag(c, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
     sdk_cell[i] = c; sdk_cl[i] = ui_label(c, &lv_font_montserrat_16, C_TEXT, 0, ""); lv_obj_center(sdk_cl[i]);
     lv_obj_clear_flag(sdk_cl[i], LV_OBJ_FLAG_CLICKABLE);
   }
   for (int k = 1; k <= 2; k++) {   // thick 3x3 lines + outer frame
-    sdk_rect(sdk_p_play, SDK_BX + k * 78 - 1, SDK_BY, 2, 234, C_TEXT);
-    sdk_rect(sdk_p_play, SDK_BX, SDK_BY + k * 78 - 1, 234, 2, C_TEXT);
+    sdk_rect(sdk_p_play, SDK_BX + k * SDK_BOXW - 1, SDK_BY, 2, SDK_BW, C_TEXT);
+    sdk_rect(sdk_p_play, SDK_BX, SDK_BY + k * SDK_BOXW - 1, SDK_BW, 2, C_TEXT);
   }
-  sdk_rect(sdk_p_play, SDK_BX - 1, SDK_BY - 1, 236, 2, C_TEXT); sdk_rect(sdk_p_play, SDK_BX - 1, SDK_BY + 233, 236, 2, C_TEXT);
-  sdk_rect(sdk_p_play, SDK_BX - 1, SDK_BY - 1, 2, 236, C_TEXT); sdk_rect(sdk_p_play, SDK_BX + 233, SDK_BY - 1, 2, 236, C_TEXT);
-  for (int d = 1; d <= 9; d++) {
-    lv_obj_t *b = lv_obj_create(sdk_p_play); lv_obj_remove_style_all(b);
-    lv_obj_set_pos(b, SDK_BX + (d - 1) * SDK_CS, 282); lv_obj_set_size(b, SDK_CS, 28);
+  sdk_rect(sdk_p_play, SDK_BX - 1, SDK_BY - 1, SDK_BW + 2, 2, C_TEXT); sdk_rect(sdk_p_play, SDK_BX - 1, SDK_BY + SDK_BW - 1, SDK_BW + 2, 2, C_TEXT);
+  sdk_rect(sdk_p_play, SDK_BX - 1, SDK_BY - 1, 2, SDK_BW + 2, C_TEXT); sdk_rect(sdk_p_play, SDK_BX + SDK_BW - 1, SDK_BY - 1, 2, SDK_BW + 2, C_TEXT);
+  for (int b = 0; b < 9; b++) {   // 66x66 hit areas, one per box
+    lv_obj_t *h = lv_obj_create(sdk_p_play); lv_obj_remove_style_all(h); lv_obj_set_size(h, SDK_BOXW, SDK_BOXW); lv_obj_set_pos(h, SDK_BX + (b % 3) * SDK_BOXW, SDK_BY + (b / 3) * SDK_BOXW);
+    lv_obj_set_style_bg_color(h, lv_color_hex(SDK_BLUE), 0); lv_obj_set_style_bg_opa(h, LV_OPA_20, LV_STATE_PRESSED);
+    lv_obj_add_flag(h, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(h, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(h, sdk_box_cb, LV_EVENT_CLICKED, (void *)(intptr_t)b); sdk_boxhit[b] = h;
+  }
+  lv_obj_t *pb = ui_btn(sdk_p_play, 94, 32, "Back", NULL); lv_obj_align(pb, LV_ALIGN_TOP_MID, 0, 282);   // 94x32 + 6 ext = 106x44 hit
+  lv_obj_add_event_cb(pb, sdk_play_back_cb, LV_EVENT_CLICKED, NULL);
+
+  // ---- zoom view: veil over the (still visible, dimmed) board; the chosen box as 3x3 big cells; 5x2 pad ----
+  sdk_zoom = lv_obj_create(sdk_p_play); lv_obj_remove_style_all(sdk_zoom); lv_obj_set_size(sdk_zoom, 360, 360); lv_obj_set_pos(sdk_zoom, 0, 0);
+  lv_obj_set_style_bg_color(sdk_zoom, lv_color_hex(C_BG), 0); lv_obj_set_style_bg_opa(sdk_zoom, LV_OPA_90, 0);
+  lv_obj_add_flag(sdk_zoom, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(sdk_zoom, LV_OBJ_FLAG_SCROLLABLE); lv_obj_add_flag(sdk_zoom, LV_OBJ_FLAG_HIDDEN);   // swallows taps meant for the board below
+  sdk_zbody = lv_obj_create(sdk_zoom); lv_obj_remove_style_all(sdk_zbody); lv_obj_set_size(sdk_zbody, 360, 360); lv_obj_set_pos(sdk_zbody, 0, 0);
+  lv_obj_clear_flag(sdk_zbody, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+  sdk_zhdr = ui_label(sdk_zbody, &lv_font_montserrat_14, C_TEXT, 0, ""); lv_obj_align(sdk_zhdr, LV_ALIGN_TOP_MID, 0, 28);
+  sdk_rect(sdk_zbody, SDK_ZX - 2, SDK_ZY - 2, 3 * SDK_ZC + 4, 3 * SDK_ZC + 4, C_TEXT);
+  for (int j = 0; j < 9; j++) {
+    lv_obj_t *c = lv_obj_create(sdk_zbody); lv_obj_remove_style_all(c); lv_obj_set_pos(c, SDK_ZX + (j % 3) * SDK_ZC, SDK_ZY + (j / 3) * SDK_ZC); lv_obj_set_size(c, SDK_ZC, SDK_ZC);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(c, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_width(c, 1, 0); lv_obj_set_style_border_color(c, lv_color_hex(C_LINE), 0);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(c, sdk_zcell_cb, LV_EVENT_CLICKED, (void *)(intptr_t)j);
+    sdk_zc[j] = c; sdk_zcl[j] = ui_label(c, &font_m28, C_TEXT, 0, ""); lv_obj_center(sdk_zcl[j]); lv_obj_clear_flag(sdk_zcl[j], LV_OBJ_FLAG_CLICKABLE);
+  }
+  for (int k = 0; k < 10; k++) {   // 1..5 / 6..9 + Erase, 44x44 each
+    int d = k < 9 ? k + 1 : 0;
+    lv_obj_t *b = lv_obj_create(sdk_zbody); lv_obj_remove_style_all(b); lv_obj_set_pos(b, SDK_PX + (k % 5) * 44, SDK_PY + (k / 5) * 44); lv_obj_set_size(b, 44, 44);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(b, lv_color_hex(C_SURF), 0); lv_obj_set_style_bg_color(b, lv_color_hex(C_LINE), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(b, 1, 0); lv_obj_set_style_border_color(b, lv_color_hex(C_LINE), 0);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(b, sdk_pad_cb, LV_EVENT_CLICKED, (void *)(intptr_t)d);
-    char t[2] = { (char)('0' + d), 0 }; lv_obj_t *l = ui_label(b, &lv_font_montserrat_16, C_TEXT, 0, t); lv_obj_center(l); lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    char t[8]; if (d) { t[0] = (char)('0' + d); t[1] = 0; } else strcpy(t, "Erase");
+    lv_obj_t *l = ui_label(b, d ? &lv_font_montserrat_20 : &lv_font_montserrat_12, C_TEXT, 0, t); lv_obj_center(l); lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE); sdk_zpad[k] = b;
   }
-  lv_obj_t *pb = ui_btn(sdk_p_play, 70, 24, "Back", NULL); lv_obj_set_pos(pb, 145, 314);
-  lv_obj_add_event_cb(pb, sdk_play_back_cb, LV_EVENT_CLICKED, NULL);
+  { static const char *zt[3] = {LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "Board"}; static const int zx[3] = {66, 250, 66}, zy[3] = {84, 84, 132};
+    for (int k = 0; k < 3; k++) {   // previous box / next box / back to the whole board (44x44 each)
+      lv_obj_t *b = lv_obj_create(sdk_zbody); lv_obj_remove_style_all(b); lv_obj_set_pos(b, zx[k], zy[k]); lv_obj_set_size(b, 44, 44); lv_obj_set_style_radius(b, 22, 0);
+      lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(b, lv_color_hex(0xFFFFFF), 0); lv_obj_set_style_bg_color(b, lv_color_hex(C_LINE), LV_STATE_PRESSED);
+      lv_obj_set_style_border_width(b, 1, 0); lv_obj_set_style_border_color(b, lv_color_hex(C_LINE), 0);
+      lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_add_event_cb(b, sdk_znav_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+      lv_obj_t *l = ui_label(b, k < 2 ? &lv_font_montserrat_16 : &lv_font_montserrat_12, C_TEXT, 0, zt[k]); lv_obj_center(l); lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    } }
 
   // ---- win ----
   sdk_p_win = sdk_panel(sudoku_root);

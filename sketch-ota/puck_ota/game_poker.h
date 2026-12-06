@@ -23,7 +23,7 @@ static lv_obj_t *poker_root = NULL, *pk_p_start, *pk_p_set, *pk_p_play, *pk_set_
 static GmStart pk_st; static GmPull pk_pull;   // v24: Play + Settings start screen, swipe-down menu
 static void pk_new_game();
 static lv_obj_t *pk_ov, *pk_ov_a, *pk_ov_b;
-static lv_obj_t *pk_pot_l, *pk_stat_l, *pk_me_l, *pk_me_d, *pk_b_fold, *pk_b_call, *pk_b_call_l, *pk_b_raise, *pk_b_next, *pk_b_next_l, *pk_rz[4], *pk_rzrow;
+static lv_obj_t *pk_pot_l, *pk_stat_l, *pk_me_l, *pk_me_d, *pk_b_fold, *pk_b_call, *pk_b_call_l, *pk_b_raise, *pk_b_next, *pk_b_next_l, *pk_rz[5], *pk_rzrow;
 static lv_timer_t *pk_tm = NULL;
 typedef struct { lv_obj_t *o, *r, *s; int last; } PkCardW;
 typedef struct { lv_obj_t *cont, *name, *chips, *act, *dealer; PkCardW c[2]; int last_state; } PkSeatW;
@@ -67,7 +67,12 @@ static void pk_setcard(PkCardW *c, int card) {
   }
 }
 // ---------- refresh ----------
-static void pk_show_raise(bool on) { pk_raise_open = on; if (on) lv_obj_clear_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN); }
+// v47: the raise sizes replace the Fold/Call/Raise row (same spot, 44 px tall, inside the safe circle); the 5th button cancels
+static void pk_show_raise(bool on) {
+  pk_raise_open = on;
+  if (on) { lv_obj_clear_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN); }
+  else { lv_obj_add_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN); if (pk_state == PKS_PLAYER) { lv_obj_clear_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN); } }
+}
 static void pk_refresh() {
   char b[48], m[16];
   PkGame *g = &pk_g;
@@ -104,7 +109,7 @@ static void pk_refresh() {
     int c = pk_to_call(g, 0);
     if (c == 0) lv_label_set_text(pk_b_call_l, "Check"); else { char w[16]; pk_money(w, sizeof w, c); snprintf(b, sizeof b, "Call %s", w); lv_label_set_text(pk_b_call_l, b); }
     if (pk_clamp_raise(g, 0, pk_min_raise_to(g)) > 0) lv_obj_clear_state(pk_b_raise, LV_STATE_DISABLED); else lv_obj_add_state(pk_b_raise, LV_STATE_DISABLED);
-    lv_obj_clear_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN);
+    if (!pk_raise_open) { lv_obj_clear_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN); }
   } else { lv_obj_add_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN); pk_show_raise(false); }
   if (pk_state == PKS_OVER) {
     lv_label_set_text(pk_b_next_l, pk_gover ? "New game" : "Next hand"); lv_obj_clear_flag(pk_b_next, LV_OBJ_FLAG_HIDDEN);
@@ -164,6 +169,7 @@ static void pk_call_cb(lv_event_t *) { pk_player_act(PK_CALL, 0); }
 static void pk_raise_cb(lv_event_t *) { if (pk_state == PKS_PLAYER) pk_show_raise(!pk_raise_open); }
 static void pk_rz_cb(lv_event_t *e) {
   int k = (int)(intptr_t)lv_event_get_user_data(e); PkGame *g = &pk_g; int to;
+  if (k == 4) { pk_show_raise(false); return; }   // cancel
   if (k == 0) to = pk_clamp_raise(g, 0, pk_min_raise_to(g));
   else if (k == 1) to = pk_size_raise(g, 0, 50);
   else if (k == 2) to = pk_size_raise(g, 0, 100);
@@ -263,11 +269,11 @@ void poker_open(lv_obj_t *parent, void (*on_exit)(void)) {
 
   // ---- start: big Play + Settings (v24) ----
   pk_p_start = gm_panel(poker_root);
-  gm_start_build(&pk_st, pk_p_start, "Poker", "Texas Hold'em, blinds $10/$20. In a game, swipe down from the top for the menu.", pk_play_cb, pk_settings_cb, pk_exit_btn_cb);
+  gm_start_build(&pk_st, pk_p_start, "Poker", "Blinds $10/$20. In a game, swipe down from the top for the menu.", pk_play_cb, pk_settings_cb, pk_exit_btn_cb);
   pk_p_set = gm_panel(poker_root);
   { lv_obj_t *list = gm_settings_build(pk_p_set, "Poker settings", pk_set_done_cb);
     gm_row(list, "Difficulty", 1, pk_set_cb, &pk_set_l[0]); gm_row(list, "Opponents", 2, pk_set_cb, &pk_set_l[1]); gm_row(list, "New game", 3, pk_set_cb, &pk_set_l[2]);
-    lv_obj_t *h = ui_label(pk_p_set, &lv_font_montserrat_12, C_GREY, 220, "Tap a row to change it. A new table size starts a new game."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 170); }
+    lv_obj_t *h = ui_label(pk_p_set, &lv_font_montserrat_12, C_GREY, 220, "Tap a row to change it. A new table size starts a new game."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 216); }
 
   // ---- table ----
   pk_p_play = gm_panel(poker_root);
@@ -283,26 +289,28 @@ void poker_open(lv_obj_t *parent, void (*on_exit)(void)) {
     { lv_obj_t *d = ui_label(s->dealer, &lv_font_montserrat_12, 0xFFFFFF, 0, "D"); lv_obj_center(d); lv_obj_clear_flag(d, LV_OBJ_FLAG_CLICKABLE); }
     lv_obj_add_flag(s->dealer, LV_OBJ_FLAG_HIDDEN);
   }
-  for (int i = 0; i < 5; i++) pk_bc[i] = pk_mkcard(pk_p_play, 104 + i * 31, 94, 28, 40, &lv_font_montserrat_14, &font_suit18, 1, 17);
-  pk_pot_l = ui_label(pk_p_play, &lv_font_montserrat_14, C_TEXT, 150, "Pot $0"); lv_obj_align(pk_pot_l, LV_ALIGN_TOP_MID, 0, 138);
-  pk_stat_l = ui_label(pk_p_play, &lv_font_montserrat_12, C_GREY, 230, ""); lv_obj_align(pk_stat_l, LV_ALIGN_TOP_MID, 0, 154);
-  for (int k = 0; k < 2; k++) pk_pc[k] = pk_mkcard(pk_p_play, 139 + k * 44, 184, 38, 52, &lv_font_montserrat_16, &font_suit24, 2, 23);
-  pk_me_l = ui_label(pk_p_play, &lv_font_montserrat_14, C_TEXT, 190, ""); lv_obj_align(pk_me_l, LV_ALIGN_TOP_MID, 0, 241);
-  pk_me_d = gm_box(pk_p_play, 266, 241, 14, 14, C_TEXT, LV_RADIUS_CIRCLE, 0, 0);
+  for (int i = 0; i < 5; i++) pk_bc[i] = pk_mkcard(pk_p_play, 104 + i * 31, 74, 28, 40, &lv_font_montserrat_14, &font_suit18, 1, 17);
+  pk_pot_l = ui_label(pk_p_play, &lv_font_montserrat_14, C_TEXT, 150, "Pot $0"); lv_obj_align(pk_pot_l, LV_ALIGN_TOP_MID, 0, 118);
+  pk_stat_l = ui_label(pk_p_play, &lv_font_montserrat_12, C_GREY, 230, ""); lv_obj_align(pk_stat_l, LV_ALIGN_TOP_MID, 0, 134);
+  for (int k = 0; k < 2; k++) pk_pc[k] = pk_mkcard(pk_p_play, 139 + k * 44, 154, 38, 52, &lv_font_montserrat_16, &font_suit24, 2, 23);
+  pk_me_l = ui_label(pk_p_play, &lv_font_montserrat_14, C_TEXT, 190, ""); lv_obj_align(pk_me_l, LV_ALIGN_TOP_MID, 0, 211);
+  pk_me_d = gm_box(pk_p_play, 266, 211, 14, 14, C_TEXT, LV_RADIUS_CIRCLE, 0, 0);
   { lv_obj_t *d = ui_label(pk_me_d, &lv_font_montserrat_12, 0xFFFFFF, 0, "D"); lv_obj_center(d); lv_obj_clear_flag(d, LV_OBJ_FLAG_CLICKABLE); }
   lv_obj_add_flag(pk_me_d, LV_OBJ_FLAG_HIDDEN);
   // knockout result (v30): shown over the table when you are out or have won
-  pk_ov = gm_box(pk_p_play, 60, 160, 240, 96, 0xFFFFFF, 10, 1, C_LINE); lv_obj_add_flag(pk_ov, LV_OBJ_FLAG_HIDDEN);
+  pk_ov = gm_box(pk_p_play, 60, 124, 240, 96, 0xFFFFFF, 10, 1, C_LINE); lv_obj_add_flag(pk_ov, LV_OBJ_FLAG_HIDDEN);
   pk_ov_a = ui_label(pk_ov, &lv_font_montserrat_20, C_TEXT, 220, ""); lv_obj_align(pk_ov_a, LV_ALIGN_TOP_MID, 0, 18); lv_obj_clear_flag(pk_ov_a, LV_OBJ_FLAG_CLICKABLE);
   pk_ov_b = ui_label(pk_ov, &lv_font_montserrat_14, C_GREY, 220, ""); lv_obj_align(pk_ov_b, LV_ALIGN_TOP_MID, 0, 56); lv_obj_clear_flag(pk_ov_b, LV_OBJ_FLAG_CLICKABLE);
   // raise sizes (shown after tapping Raise)
-  pk_rzrow = gm_box(pk_p_play, 0, 262, 360, 26, 0xFFFFFFFFu, 0, 0, 0); lv_obj_add_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN);
-  { static const char *rzt[4] = {"Min", "50%", "Pot", "All-in"};
-    for (int k = 0; k < 4; k++) { pk_rz[k] = pk_btn(pk_rzrow, 62 + k * 60, 0, 56, 24, rzt[k], NULL, pk_rz_cb, k); lv_obj_set_style_text_font(pk_rz[k], &lv_font_montserrat_12, 0); } }
-  pk_b_fold = pk_btn(pk_p_play, 66, 291, 70, 28, "Fold", NULL, pk_fold_cb, 0);
-  pk_b_call = pk_btn(pk_p_play, 140, 291, 80, 28, "Check", &pk_b_call_l, pk_call_cb, 0);
-  pk_b_raise = pk_btn(pk_p_play, 224, 291, 70, 28, "Raise", NULL, pk_raise_cb, 0); lv_obj_set_style_opa(pk_b_raise, LV_OPA_40, LV_STATE_DISABLED);
-  pk_b_next = pk_btn(pk_p_play, 105, 291, 150, 28, "Next hand", &pk_b_next_l, pk_next_cb, 0); lv_obj_add_flag(pk_b_next, LV_OBJ_FLAG_HIDDEN);
+  // v47 action row (Fold / Check-Call / Raise, then the raise sizes in the same spot): y 236..280, 44 px tall, no extra hit padding, inside the 150 px circle
+  pk_rzrow = gm_box(pk_p_play, 0, 236, 360, 44, 0xFFFFFFFFu, 0, 0, 0); lv_obj_add_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN);
+  { static const char *rzt[5] = {"Min", "50%", "Pot", "All-in", LV_SYMBOL_CLOSE};
+    for (int k = 0; k < 5; k++) { pk_rz[k] = pk_btn(pk_rzrow, 70 + k * 44, 0, 44, 44, rzt[k], NULL, pk_rz_cb, k); lv_obj_set_style_text_font(pk_rz[k], &lv_font_montserrat_12, 0); lv_obj_set_ext_click_area(pk_rz[k], 0); } }
+  pk_b_fold = pk_btn(pk_p_play, 70, 236, 64, 44, "Fold", NULL, pk_fold_cb, 0);
+  pk_b_call = pk_btn(pk_p_play, 136, 236, 88, 44, "Check", &pk_b_call_l, pk_call_cb, 0);
+  pk_b_raise = pk_btn(pk_p_play, 226, 236, 64, 44, "Raise", NULL, pk_raise_cb, 0); lv_obj_set_style_opa(pk_b_raise, LV_OPA_40, LV_STATE_DISABLED);
+  pk_b_next = pk_btn(pk_p_play, 105, 236, 150, 44, "Next hand", &pk_b_next_l, pk_next_cb, 0); lv_obj_add_flag(pk_b_next, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_ext_click_area(pk_b_fold, 0); lv_obj_set_ext_click_area(pk_b_call, 0); lv_obj_set_ext_click_area(pk_b_raise, 0); lv_obj_set_ext_click_area(pk_b_next, 0);
   gm_pull_build(&pk_pull, pk_p_play);   // v24: the Menu button only appears on a swipe down from the top edge
   gm_pull_btn(&pk_pull, 92, LV_SYMBOL_LIST "  Menu", pk_menu_cb); gm_pull_btn(&pk_pull, 92, LV_SYMBOL_CLOSE "  Exit", pk_exit_btn_cb);
 

@@ -79,7 +79,7 @@ static void lu_load_file() {
 static void lemon_hub_text(char *out, size_t n) {
   static LmSave t; char m[16];
   if (lu_read_save(&t, false)) { lu_money(m, sizeof m, (int32_t)t.cash); snprintf(out, n, "Day %d - %s - %s%s", t.day, m, LM_TIER_NAME[t.up[LM_STAND] & 3], t.won ? " - goal reached" : ""); }
-  else snprintf(out, n, "Grow a cart into a lemon empire");
+  else snprintf(out, n, "Grow a cart into a booth");
 }
 // v45: every button gets a >= 44x44 hit area (ext click pad only where the art is smaller)
 static void lu_hit(lv_obj_t *b, int w, int h) { int m = w < h ? w : h; lv_obj_set_ext_click_area(b, m >= UI_MIN_HIT ? 0 : (UI_MIN_HIT - m + 1) / 2); }

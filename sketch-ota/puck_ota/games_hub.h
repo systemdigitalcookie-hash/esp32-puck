@@ -94,26 +94,28 @@ static void gh_build(lv_obj_t *t) {
   { Preferences p; if (p.begin("puck", false)) { p.remove("g_best"); p.remove("g_axis"); p.end(); } }                 // Drive game keys (v12)
   { Preferences p; if (p.begin("games", false)) { p.remove("2048"); p.remove("flappy"); p.remove("snake"); p.end(); } }   // old game scores (2048 v14, Flappy/Snake v20)
   lv_obj_t *h = ui_title(t, "Games");
-  lv_obj_add_flag(h, LV_OBJ_FLAG_CLICKABLE); lv_obj_set_ext_click_area(h, 20); lv_obj_add_event_cb(h, gh_stress_cb, LV_EVENT_LONG_PRESSED, NULL);
+  { // hidden dev stress test: long-press the heading. v47: a 120x44 invisible hit box just below the heading (inside the safe circle), not the old 110x62 box that reached y 26
+    lv_obj_t *hb = lv_obj_create(t); lv_obj_remove_style_all(hb); lv_obj_set_size(hb, 120, 44); lv_obj_set_pos(hb, 120, 46);
+    lv_obj_add_flag(hb, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(hb, LV_OBJ_FLAG_SCROLLABLE); lv_obj_add_event_cb(hb, gh_stress_cb, LV_EVENT_LONG_PRESSED, NULL); }
   ui_divider(t, 220, 62);
   lv_obj_t *list = lv_obj_create(t); lv_obj_remove_style_all(list);
-  lv_obj_set_size(list, 250, 252); lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 64);
+  lv_obj_set_size(list, 220, 4 * 48 + 2); lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 80);   // v47: 4 rows of 220x48 = y 80..272, every corner inside the 150 px circle
   lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN); lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLLABLE);
   for (int i = 0; i < GH_N; i++) {
     lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r);
-    lv_obj_set_size(r, 250, 56);
+    lv_obj_set_size(r, 220, 48);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(r, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_color(r, lv_color_hex(C_PRESS), LV_STATE_PRESSED);
     lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0); lv_obj_set_style_border_width(r, i < GH_N - 1 ? 1 : 0, 0);
     lv_obj_set_style_border_color(r, lv_color_hex(C_DIV), 0);
     lv_obj_add_event_cb(r, gh_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    lv_obj_t *ic = lv_img_create(r); lv_img_set_src(ic, gh_games[i].icon); lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(ic, LV_ALIGN_LEFT_MID, 10, 0);
+    lv_obj_t *ic = lv_img_create(r); lv_img_set_src(ic, gh_games[i].icon); lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(ic, LV_ALIGN_LEFT_MID, 8, 0);
     lv_obj_t *ti = ui_label(r, &lv_font_montserrat_16, C_TEXT, 0, gh_games[i].name);
-    lv_obj_set_style_text_align(ti, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(ti, LV_ALIGN_TOP_LEFT, 48, 8);
-    gh_sub[i] = ui_label(r, &lv_font_montserrat_12, C_GREY, 190, "");
-    lv_label_set_long_mode(gh_sub[i], LV_LABEL_LONG_DOT); lv_obj_set_style_text_align(gh_sub[i], LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(gh_sub[i], LV_ALIGN_TOP_LEFT, 48, 32);
-    lv_obj_t *ch = ui_label(r, &lv_font_montserrat_12, C_LINE, 0, LV_SYMBOL_RIGHT); lv_obj_align(ch, LV_ALIGN_RIGHT_MID, -10, 0);
+    lv_obj_set_style_text_align(ti, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(ti, LV_ALIGN_TOP_LEFT, 46, 5);
+    gh_sub[i] = ui_label(r, &lv_font_montserrat_12, C_GREY, 150, "");
+    lv_label_set_long_mode(gh_sub[i], LV_LABEL_LONG_DOT); lv_obj_set_height(gh_sub[i], 16);   // v47: one line, "..." if longer lv_obj_set_style_text_align(gh_sub[i], LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(gh_sub[i], LV_ALIGN_TOP_LEFT, 46, 27);
+    lv_obj_t *ch = ui_label(r, &lv_font_montserrat_12, C_LINE, 0, LV_SYMBOL_RIGHT); lv_obj_align(ch, LV_ALIGN_RIGHT_MID, -8, 0);
   }
   gh_refresh();
 }

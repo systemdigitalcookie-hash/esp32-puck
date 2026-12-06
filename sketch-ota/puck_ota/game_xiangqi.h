@@ -8,11 +8,11 @@
 #define XQ_RND() esp_random()
 #include "xq_logic.h"
 
-#define XQ_CW 26           // v30: board 8% smaller so the corner points sit ~12 px further from the round rim (corner radius 164 -> 152 px)
-#define XQ_CH 25
-#define XQ_X0 76
-#define XQ_Y0 66
-#define XQ_R 11            // piece radius
+#define XQ_CW 25           // v30: board 8% smaller so the corner points sit ~12 px further from the round rim (corner radius 164 -> 152 px)
+#define XQ_CH 24            // v47: grid 200x216 centred on (180,180): every intersection is <= 147 px from the centre (inside the 150 px safe circle)
+#define XQ_X0 80
+#define XQ_Y0 72
+#define XQ_R 10            // piece radius
 #define XQ_HMAX 300
 #define XQ_MAGIC 0x31515800u
 typedef struct __attribute__((packed)) {
@@ -100,7 +100,7 @@ static void xq_marks() {   // selection highlight, legal-move marks, last-move r
   }
   for (int i = 0; i < 18; i++) {
     if (i >= xq_ntg) { lv_obj_add_flag(xq_mk[i], LV_OBJ_FLAG_HIDDEN); continue; }
-    int sq = xq_tg[i], cap = xq_pos.b[sq] != 0, sz = cap ? 27 : 10;
+    int sq = xq_tg[i], cap = xq_pos.b[sq] != 0, sz = cap ? 25 : 10;
     lv_obj_set_size(xq_mk[i], sz, sz);
     lv_obj_set_style_bg_opa(xq_mk[i], cap ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(xq_mk[i], cap ? 2 : 0, 0);
@@ -110,7 +110,7 @@ static void xq_marks() {   // selection highlight, legal-move marks, last-move r
   int ls[2] = {xq_last_from, xq_last_to};
   for (int i = 0; i < 2; i++) {
     if (ls[i] < 0) { lv_obj_add_flag(xq_ring[i], LV_OBJ_FLAG_HIDDEN); continue; }
-    lv_obj_set_pos(xq_ring[i], xq_px(ls[i] % 9) - 14, xq_py(ls[i] / 9) - 14); lv_obj_clear_flag(xq_ring[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_pos(xq_ring[i], xq_px(ls[i] % 9) - 13, xq_py(ls[i] / 9) - 13); lv_obj_clear_flag(xq_ring[i], LV_OBJ_FLAG_HIDDEN);
   }
 }
 static void xq_pick_sel(int sq) {
@@ -230,14 +230,24 @@ static void xq_undo_cb(lv_event_t *e) {
   if (xq_s.nh) { xq_last_from = xq_s.hist[xq_s.nh - 1].from; xq_last_to = xq_s.hist[xq_s.nh - 1].to; } else xq_last_from = xq_last_to = -1;
   xq_save(); xq_sync(); xq_marks();
   xq_set_status(xq_in_check(&xq_pos, 1) ? "Check! Your move" : "Your move");
+  gm_pull_show(&xq_pull, false);
 }
 static void xq_board_cb(lv_event_t *e) {
   if (!xq_playing || xq_ai_busy || xq_over || xq_pos.stm < 0) return;
   lv_point_t pt; lv_indev_t *in = lv_indev_get_act(); if (!in) return; lv_indev_get_point(in, &pt);
   // v30: snap to the nearest intersection; a touch up to ~1.5 cells outside the grid (edge touches read short) snaps to the border point
+  // v47: points are only 25x24 px apart, so a tap prefers the squares that matter: your own pieces and, once a piece is selected, its legal targets,
+  // within ~20 px of the touch (nearest wins). Anything else falls back to the nearest intersection (which then just clears the selection).
   int dx = pt.x - xq_px(0) + XQ_CW / 2, dy = pt.y - xq_py(0) + XQ_CH / 2;
   if (dx < -XQ_CW || dy < -XQ_CH || dx >= XQ_CW * 10 || dy >= XQ_CH * 11) return;
   int c = dx < 0 ? 0 : dx / XQ_CW, r = dy < 0 ? 0 : dy / XQ_CH; if (c > 8) c = 8; if (r > 9) r = 9;
+  { int best = -1, bd = 21 * 21 + 1;
+    for (int q = 0; q < 90; q++) {
+      bool cand = xq_pos.b[q] > 0; for (int i = 0; i < xq_ntg && !cand; i++) if (xq_tg[i] == q) cand = true;
+      if (!cand) continue;
+      int ex = pt.x - xq_px(q % 9), ey = pt.y - xq_py(q / 9), d2 = ex * ex + ey * ey; if (d2 < bd) { bd = d2; best = q; }
+    }
+    if (best >= 0) { c = best % 9; r = best / 9; } }
   int sq = r * 9 + c; int8_t v = xq_pos.b[sq];
   if (v > 0) { xq_pick_sel(sq == xq_sel ? -1 : sq); xq_marks(); return; }          // own piece: select / unselect
   bool ok = false; for (int i = 0; i < xq_ntg; i++) if (xq_tg[i] == sq) ok = true;
@@ -268,8 +278,8 @@ void xiangqi_open(lv_obj_t *parent, void (*on_exit)(void)) {
   // ---- start: big Play + Settings (v24) ----
   xq_diff = xq_s.diff % 3;
   xq_p_start = gm_panel(xiangqi_root);
-  gm_start_build(&xq_st, xq_p_start, "Chinese chess", "Tap a piece, then a dot. In a game, swipe down from the top for the menu.", xq_play_cb, xq_settings_cb, xq_exit_btn_cb);
-  lv_obj_align(xq_st.info, LV_ALIGN_TOP_MID, 0, 68); lv_obj_align(xq_st.hint, LV_ALIGN_TOP_MID, 0, 238);
+  gm_start_build(&xq_st, xq_p_start, "Chinese chess", "Tap a piece, then a dot. Swipe down in a game for the menu.", xq_play_cb, xq_settings_cb, xq_exit_btn_cb);
+  lv_obj_align(xq_st.info, LV_ALIGN_TOP_MID, 0, 68); lv_obj_align(xq_st.hint, LV_ALIGN_TOP_MID, 0, 232);
   { lv_obj_t *pb = lv_obj_get_parent(xq_st.play_l); lv_obj_align(pb, LV_ALIGN_TOP_MID, 0, 112); }
   xq_p_set = gm_panel(xiangqi_root);
   { lv_obj_t *list = gm_settings_build(xq_p_set, "Chess settings", xq_set_done_cb);
@@ -281,9 +291,9 @@ void xiangqi_open(lv_obj_t *parent, void (*on_exit)(void)) {
   lv_obj_add_flag(xq_board, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(xq_board, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(xq_board, xq_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
   lv_obj_add_event_cb(xq_board, xq_board_cb, LV_EVENT_CLICKED, NULL);
-  for (int i = 0; i < 2; i++) { xq_ring[i] = gm_box(xq_p_play, 0, 0, 28, 28, 0xFFFFFFFFu, LV_RADIUS_CIRCLE, 2, 0x8FB1E8); lv_obj_add_flag(xq_ring[i], LV_OBJ_FLAG_HIDDEN); }
-  { lv_obj_t *l1 = ui_label(xq_p_play, &font_xq14, C_GREY, 0, "楚河"); lv_obj_set_pos(l1, xq_px(2) - 14, 171); lv_obj_clear_flag(l1, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *l2 = ui_label(xq_p_play, &font_xq14, C_GREY, 0, "漢界"); lv_obj_set_pos(l2, xq_px(6) - 14, 171); lv_obj_clear_flag(l2, LV_OBJ_FLAG_CLICKABLE); }
+  for (int i = 0; i < 2; i++) { xq_ring[i] = gm_box(xq_p_play, 0, 0, 26, 26, 0xFFFFFFFFu, LV_RADIUS_CIRCLE, 2, 0x8FB1E8); lv_obj_add_flag(xq_ring[i], LV_OBJ_FLAG_HIDDEN); }
+  { lv_obj_t *l1 = ui_label(xq_p_play, &font_xq14, C_GREY, 0, "楚河"); lv_obj_set_pos(l1, xq_px(2) - 14, xq_py(4) + 5); lv_obj_clear_flag(l1, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *l2 = ui_label(xq_p_play, &font_xq14, C_GREY, 0, "漢界"); lv_obj_set_pos(l2, xq_px(6) - 14, xq_py(4) + 5); lv_obj_clear_flag(l2, LV_OBJ_FLAG_CLICKABLE); }
   for (int k = 0; k < 32; k++) {
     xq_pc[k] = gm_box(xq_p_play, 0, 0, XQ_R * 2 + 1, XQ_R * 2 + 1, 0xFBF5E6, LV_RADIUS_CIRCLE, 2, C_TEXT);
     lv_obj_t *l = ui_label(xq_pc[k], &font_xq19, C_TEXT, 0, ""); lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE);
@@ -292,10 +302,11 @@ void xiangqi_open(lv_obj_t *parent, void (*on_exit)(void)) {
   for (int i = 0; i < 18; i++) { xq_mk[i] = gm_box(xq_p_play, 0, 0, 10, 10, 0x4A7BD0, LV_RADIUS_CIRCLE, 0, C_RED); lv_obj_set_style_border_color(xq_mk[i], lv_color_hex(C_RED), 0); lv_obj_add_flag(xq_mk[i], LV_OBJ_FLAG_HIDDEN); }
   xq_status = ui_label(xq_p_play, &lv_font_montserrat_14, C_TEXT, 150, ""); lv_obj_align(xq_status, LV_ALIGN_TOP_MID, 0, 17);
   lv_label_set_long_mode(xq_status, LV_LABEL_LONG_DOT);
-  xq_undo_btn = ui_btn(xq_p_play, 72, 26, LV_SYMBOL_LEFT " Undo", NULL); lv_obj_align(xq_undo_btn, LV_ALIGN_TOP_MID, 0, 316); lv_obj_set_ext_click_area(xq_undo_btn, 12); lv_obj_add_event_cb(xq_undo_btn, xq_undo_cb, LV_EVENT_CLICKED, NULL);
-  lv_obj_set_style_opa(xq_undo_btn, LV_OPA_40, LV_STATE_DISABLED); lv_obj_set_style_text_font(xq_undo_btn, &lv_font_montserrat_12, 0);
-  gm_pull_build(&xq_pull, xq_p_play);   // v24: Menu / New / Exit appear on a swipe down from the top edge; Undo stays at the bottom
-  gm_pull_btn(&xq_pull, 60, "Menu", xq_menu_cb); gm_pull_btn(&xq_pull, 60, "New", xq_pull_new_cb); gm_pull_btn(&xq_pull, 60, "Exit", xq_exit_btn_cb);
+  gm_pull_build(&xq_pull, xq_p_play);   // v24: swipe down from the top edge. v47: Undo moved up here (the bottom rim is outside the safe circle): Menu / Undo / New / Exit
+  lv_obj_set_size(xq_pull.sheet, 216, 52); lv_obj_set_x(xq_pull.sheet, 72); lv_obj_set_style_pad_column(xq_pull.sheet, 4, 0);
+  gm_pull_btn(&xq_pull, 48, "Menu", xq_menu_cb); xq_undo_btn = gm_pull_btn(&xq_pull, 48, "Undo", xq_undo_cb); gm_pull_btn(&xq_pull, 48, "New", xq_pull_new_cb); gm_pull_btn(&xq_pull, 48, "Exit", xq_exit_btn_cb);
+  for (uint32_t k = 0; k < lv_obj_get_child_cnt(xq_pull.sheet); k++) lv_obj_set_ext_click_area(lv_obj_get_child(xq_pull.sheet, k), 2);   // 52x48 hit each
+  lv_obj_set_style_opa(xq_undo_btn, LV_OPA_40, LV_STATE_DISABLED);
 
   xq_tm = lv_timer_create(xq_timer_cb, 100, NULL);
   xq_start_refresh(); xq_show(xq_p_start);
