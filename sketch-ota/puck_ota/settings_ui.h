@@ -254,7 +254,10 @@ static void sub_refresh() {   // 1 Hz live values
     if (mem_fat_tot) { fmt_mb(f, sizeof f, mem_fat_tot - mem_fat_free); fmt_mb(t, sizeof t, mem_fat_free); snprintf(b, sizeof b, "%s used, %s free", f, t); } else snprintf(b, sizeof b, "%s", !strcmp(rec.storage, "SD") ? "not in use (SD)" : "not mounted");   // v34: was "not mounted" (read as SD)
     ui_set_text(sub_val[3], b);
     { uint64_t cs, tot, fr;   // v34: explicit SD card row
-      if (rec_sd_info(&cs, &tot, &fr)) { fmt_mb(f, sizeof f, fr); fmt_mb(t, sizeof t, tot ? tot : cs); snprintf(b, sizeof b, "OK, %s free of %s", f, t); }
+      if (rec_sd_info(&cs, &tot, &fr)) {
+        if (tot) { fmt_mb(f, sizeof f, fr); fmt_mb(t, sizeof t, tot); snprintf(b, sizeof b, "OK, %s free of %s", f, t); }
+        else { char e[48]; rec_sd_fs_text(e, sizeof e); fmt_mb(t, sizeof t, cs); snprintf(b, sizeof b, "%s card, %s", t, e[0] ? e : "size unreadable - check card on a PC"); }   // v35
+      }
       else snprintf(b, sizeof b, "%s", rec.sd[0] ? rec.sd : "not checked yet");
       ui_set_text(sub_val[8], b); }
     uint32_t hf = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), hl = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
@@ -358,7 +361,7 @@ static void sub_open(int kind) {
       break;
     case SET_STORAGE:
       kv_small(0, "Recordings"); kv_small(1, "Rec. space"); kv_small(2, "Rec. time"); kv_small(3, "Internal FAT");
-      kv_small(4, "Free RAM"); kv_small(5, "RAM since boot"); kv_small(6, "PSRAM"); kv_small(7, "App slot"); kv_small(8, "SD card");
+      kv_small(4, "Free RAM"); kv_small(5, "RAM since boot"); kv_small(6, "PSRAM"); kv_small(7, "App slot"); kv_small(8, "SD card"); lv_label_set_long_mode(sub_val[8], LV_LABEL_LONG_SCROLL_CIRCULAR);   // v35: full error text (stage + errno) scrolls
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 130, 30, "Remount SD", &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 297); lv_obj_add_event_cb(t, sd_remount_cb, LV_EVENT_CLICKED, l); }   // v33
       break;
     case SET_WIFI:

@@ -83,8 +83,9 @@ static bool fs_name_ok(const char *n) {
 }
 static bool fs_ext_ok(const char *n) { size_t l = strlen(n); return l > 4 && (!strcasecmp(n + l - 4, ".mp3") || !strcasecmp(n + l - 4, ".wav")); }
 static bool fs_rec_name(const char *n) { int i; size_t l = strlen(n); return l < 24 && l > 8 && sscanf(n, "rec_%d", &i) == 1 && !strcmp(n + l - 4, ".wav") && fs_name_ok(n); }
-static bool fs_sd_ok() { return SD_MMC.cardType() != CARD_NONE && SD_MMC.totalBytes() > 0; }
-static uint64_t fs_sd_free() { return fs_sd_ok() ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : 0; }
+// v35: SD_MMC.totalBytes() always reads FatFs drive "0:" (wrong when internal flash was mounted first); use the card's own drive
+static bool fs_sd_ok() { uint64_t t = 0, f = 0; return rec_sd_space(&t, &f) && t > 0; }
+static uint64_t fs_sd_free() { uint64_t t = 0, f = 0; return rec_sd_space(&t, &f) ? f : 0; }
 static bool fs_is_playing(const char *n) { if (!mus.playing || mus.cur < 0) return false; const MusicTrack *t = music_track(mus.cur); return t && !strcmp(t->name, n); }
 // resolve ?d=&n= to a storage + absolute path; only /music (SD) and the recordings folder are reachable
 static fs::FS *fs_resolve(char *path, size_t pn, String &nm) {

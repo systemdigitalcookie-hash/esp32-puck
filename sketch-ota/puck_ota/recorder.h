@@ -15,7 +15,7 @@ struct RecInfo {
   char last[24];               // last saved file name
   char msg[72];                // short status/error message
   char mic[64];                // mic diagnostics (init + self-test result)
-  char sd[32];                 // SD diagnostics
+  char sd[48];                 // SD diagnostics
   char i2c[72];                // I2C scan result (7-bit hex addresses)
 };
 
@@ -58,7 +58,9 @@ extern volatile int g_spk_volume;   // 0..100, applied at next playback start
 extern volatile int g_mic_gain;     // total mic gain dB 0..60 (PGA <=33 dB + ES7210 digital), applied at next mic open
 uint64_t rec_free_bytes();
 bool rec_sd_remount(char *o, size_t n);
-bool rec_sd_info(uint64_t *card, uint64_t *total, uint64_t *freeb);   // v34: SD card row   // v33: Settings > Storage "Remount SD"
+bool rec_sd_info(uint64_t *card, uint64_t *total, uint64_t *freeb);
+void rec_sd_fs_text(char *o, size_t n);
+bool rec_sd_space(uint64_t *tot, uint64_t *fr);   // v35: card size/free from the card's own FatFs drive   // v35: FatFs error + advice when the card size cannot be read   // v34: SD card row   // v33: Settings > Storage "Remount SD"
 uint64_t rec_total_bytes();
 
 // ---- Notion upload hooks (notion_sync.h) ----
