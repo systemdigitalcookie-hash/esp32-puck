@@ -7,15 +7,17 @@
 #include "game_sudoku.h"
 #include "game_poker.h"      // v22
 #include "game_xiangqi.h"    // v22
+#include "game_lemon.h"      // v31
 #include "games_icons.h"     // v24: 28x28 2-bit icons (tools_icons.py)
 
 struct GhGame { const char *name; const lv_img_dsc_t *icon; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); };
-static const GhGame gh_games[3] = {
+static const GhGame gh_games[4] = {
   { "Sudoku", &ic_sudoku, sudoku_open, sudoku_close },
   { "Poker", &ic_poker, poker_open, poker_close },
   { "Chinese chess", &ic_xiangqi, xiangqi_open, xiangqi_close },
+  { "Lemonade Stand", &ic_lemon, lemon_open, lemon_close },
 };
-#define GH_N 3
+#define GH_N 4
 static lv_obj_t *gh_sub[GH_N], *gh_cont = NULL;
 static int gh_cur = -1, gh_pending = -1;
 
@@ -40,6 +42,7 @@ static void gh_refresh() {
   for (int i = 0; i < GH_N; i++) {
     if (i == 1) { lv_label_set_text(gh_sub[i], "Texas Hold'em vs bots"); continue; }
     if (i == 2) { lv_label_set_text(gh_sub[i], "Xiangqi vs the puck"); continue; }
+    if (i == 3) { lemon_hub_text(t, sizeof t); lv_label_set_text(gh_sub[i], t); continue; }
     {   // Sudoku: best times per difficulty
       const char *k[3] = {"sdk_e", "sdk_m", "sdk_h"}; char a[3][8];
       for (int d = 0; d < 3; d++) { int s = gh_get_int(k[d]); if (s) snprintf(a[d], 8, "%d:%02d", s / 60, s % 60); else strcpy(a[d], "--"); }
