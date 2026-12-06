@@ -211,10 +211,13 @@ static void time_tick() {
     lv_obj_set_style_text_color(lbl_bat, lv_color_hex(g_bat.present && !g_bat.charging && g_bat.pct <= 15 ? C_RED : C_GREY), 0); }
 }
 
+static void ps_cycle_screen();   // power_save.h (included after the game hub)
+static const char *ps_screen_text();
 #include "settings_ui.h"
 #include "games_hub.h"
 #include "music_ui.h"   // v25
 #include "screen_btn.h"
+#include "power_save.h"   // v30: screen dim/off timeout, CPU 80 MHz + Wi-Fi max modem sleep while off and idle
 
 // v18 screen button (BOOT): long press = close whatever is open and go to the Clock page
 static void btn_before_off() {}
@@ -224,7 +227,7 @@ static void pw_before_sleep() {
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
   music_pause();                        // v25: saves the track + position
 }
-static bool pw_busy() { return ota_active || nu_active || wn_wm_on() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v27: nor while the Puck-Setup hotspot is up
+static bool pw_busy() { return ota_active || nu_active || wn_portal_client() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v30: nor while a phone is on the Puck-Setup hotspot (an unused hotspot no longer keeps the puck awake)
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
@@ -295,6 +298,7 @@ void setup() {
   pinMode(9, OUTPUT); digitalWrite(9, LOW);           // speaker amp off
   build_ui();
   music_init();      // v25: music volume / shuffle / repeat / last track from NVS
+  ps_load();         // v30: screen timeout
   settings_load();   // volume, mic gain, brightness from NVS (before rec_init so the gain applies)
   ensure_tz();
   rtc_init_ctrl();
@@ -314,6 +318,7 @@ void loop() {
   uint32_t now = millis();
   int sx = lv_obj_get_scroll_x(tv);
   bool settled = sx % 360 == 0;
+  ps_tick();   // v30
   pw_tick(sb_off, sb_off_t, settled, sub_kind == SET_BATTERY);   // v19: battery poll, sleep request, auto sleep, low battery
   ui_settled = settled;
   static bool want_slow = false;

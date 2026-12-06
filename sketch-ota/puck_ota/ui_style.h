@@ -25,7 +25,7 @@ static void ui_styles_init() {
 static lv_obj_t *ui_btn(lv_obj_t *p, int w, int h, const char *txt, lv_obj_t **lbl_out) {
   lv_obj_t *b = lv_btn_create(p);
   lv_obj_add_style(b, &st_btn, 0); lv_obj_add_style(b, &st_btn_pr, LV_STATE_PRESSED);
-  lv_obj_set_size(b, w, h);
+  lv_obj_set_size(b, w, h); lv_obj_set_ext_click_area(b, 6);   // v30: a few px of slack around every button (edge touches read short)
   lv_obj_t *l = lv_label_create(b); lv_label_set_text(l, txt); lv_obj_center(l);
   if (lbl_out) *lbl_out = l;
   return b;

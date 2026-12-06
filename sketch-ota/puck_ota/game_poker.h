@@ -1,5 +1,5 @@
 // Texas Hold'em vs 2-3 on-device bots for the puck Games list (v22). Header-only, prefix pk_ (UI) / poker_logic.h (engine + bots, PC-tested).
-// API: poker_open(parent, on_exit), poker_close(), poker_running(). Your chips persist in FAT /games/poker.dat (rebuy when busted).
+// API: poker_open(parent, on_exit), poker_close(), poker_running(). Knockout (v30): no rebuys. A bot at 0 chips is out for the rest of the game; the game (stacks) persists in FAT /games/poker.dat.
 // Turn based, no timers on you. Bots "think" for ~0.6-0.9 s between actions (their Monte-Carlo equity takes a few ms, capped at 60 ms).
 #pragma once
 #include "games_common.h"
@@ -7,16 +7,22 @@
 #define PK_RND() esp_random()
 #include "poker_logic.h"
 
-#define PK_MAGIC 0x504B5231u
-typedef struct __attribute__((packed)) { uint32_t magic, chips, hands, best; uint16_t rebuys; uint8_t diff, nbots; } PkSave;
+#define PK_MAGIC 0x504B5232u      // v30 (v22-v29 files: 0x504B5231, 20 bytes, with a rebuys counter; migrated on load)
+#define PK_MAGIC_OLD 0x504B5231u
+typedef struct __attribute__((packed)) { uint32_t magic, chips, hands, best; uint16_t won, played; uint8_t diff, nbots, active; uint16_t bots[3]; } PkSave;   // chips/bots = stacks of the game in progress
+typedef struct __attribute__((packed)) { uint32_t magic, chips, hands, best; uint16_t rebuys; uint8_t diff, nbots; } PkSaveOld;
 static PkSave pk_s;
 static PkGame pk_g;
 enum { PKS_MENU = 0, PKS_BOT, PKS_PLAYER, PKS_RUNOUT, PKS_OVER };
 static int pk_state = PKS_MENU; static uint32_t pk_wait = 0;
 static bool pk_in_hand = false, pk_raise_open = false;
+static int pk_gover = 0, pk_place = 0;                    // 0 playing, 1 you are out (finished pk_place), 2 you won
+static bool pk_botout[PK_MAXP]; static int pk_hstart[PK_MAXP];   // bot knocked out / stack at the start of the hand
 static void (*pk_exit_cb)(void) = NULL;
-static lv_obj_t *poker_root = NULL, *pk_p_start, *pk_p_set, *pk_p_play, *pk_set_l[2];
+static lv_obj_t *poker_root = NULL, *pk_p_start, *pk_p_set, *pk_p_play, *pk_set_l[3];
 static GmStart pk_st; static GmPull pk_pull;   // v24: Play + Settings start screen, swipe-down menu
+static void pk_new_game();
+static lv_obj_t *pk_ov, *pk_ov_a, *pk_ov_b;
 static lv_obj_t *pk_pot_l, *pk_stat_l, *pk_me_l, *pk_me_d, *pk_b_fold, *pk_b_call, *pk_b_call_l, *pk_b_raise, *pk_b_next, *pk_b_next_l, *pk_rz[4], *pk_rzrow;
 static lv_timer_t *pk_tm = NULL;
 typedef struct { lv_obj_t *o, *r, *s; int last; } PkCardW;
@@ -27,9 +33,12 @@ static const char *PK_SUIT[4] = {"\xE2\x99\xA0", "\xE2\x99\xA5", "\xE2\x99\xA6",
 
 static void pk_save() { pk_s.magic = PK_MAGIC; gm_save("/games/poker.dat", &pk_s, sizeof pk_s); }
 static void pk_load_file() {
-  PkSave t; memset(&pk_s, 0, sizeof pk_s);
+  PkSave t; PkSaveOld o; memset(&pk_s, 0, sizeof pk_s);
   if (gm_load("/games/poker.dat", &t, sizeof t) && t.magic == PK_MAGIC) pk_s = t;
-  else { pk_s.magic = PK_MAGIC; pk_s.chips = PK_START; pk_s.diff = 1; pk_s.nbots = 3; }
+  else if (gm_load("/games/poker.dat", &o, sizeof o) && o.magic == PK_MAGIC_OLD) {   // keep hands / best / settings, start a fresh knockout game
+    pk_s.magic = PK_MAGIC; pk_s.chips = PK_START; pk_s.hands = o.hands; pk_s.best = o.best; pk_s.diff = o.diff; pk_s.nbots = o.nbots;
+  } else { pk_s.magic = PK_MAGIC; pk_s.chips = PK_START; pk_s.diff = 1; pk_s.nbots = 3; }
+  if (pk_s.chips > 20000) pk_s.chips = PK_START;
   if (pk_s.nbots < 2 || pk_s.nbots > 3) pk_s.nbots = 3;
   if (pk_s.diff > 2) pk_s.diff = 1;
 }
@@ -76,10 +85,12 @@ static void pk_refresh() {
   for (int j = 1; j < g->n; j++) {
     PkPlayer *q = &g->p[j]; PkSeatW *s = &pk_seat[pk_slot[j]];
     ui_set_text(s->name, q->name);
-    pk_money(m, sizeof m, q->chips); ui_set_text(s->chips, m);
-    if (q->won > 0) { char w[16]; pk_money(w, sizeof w, q->won); snprintf(b, sizeof b, "+%s", w); } else snprintf(b, sizeof b, "%s", pk_in_hand && !q->folded && pk_state == PKS_BOT && g->cur == j ? "thinking..." : q->last);
+    if (pk_botout[j]) snprintf(m, sizeof m, "Out"); else pk_money(m, sizeof m, q->chips);
+    ui_set_text(s->chips, m);
+    if (pk_botout[j]) snprintf(b, sizeof b, "knocked out");
+    else if (q->won > 0) { char w[16]; pk_money(w, sizeof w, q->won); snprintf(b, sizeof b, "+%s", w); } else snprintf(b, sizeof b, "%s", pk_in_hand && !q->folded && pk_state == PKS_BOT && g->cur == j ? "thinking..." : q->last);
     ui_set_text(s->act, b);
-    bool folded = pk_in_hand && q->folded;
+    bool folded = (pk_in_hand && q->folded) || pk_botout[j];
     int st = (g->cur == j && pk_state == PKS_BOT) ? 1 : 0;
     if (st != s->last_state) { s->last_state = st; lv_obj_set_style_bg_opa(s->cont, st ? LV_OPA_COVER : LV_OPA_TRANSP, 0); }
     lv_obj_set_style_text_color(s->name, lv_color_hex(folded ? C_LINE : C_TEXT), 0); lv_obj_set_style_text_color(s->chips, lv_color_hex(folded ? C_LINE : C_TEXT), 0);
@@ -96,11 +107,17 @@ static void pk_refresh() {
     lv_obj_clear_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN);
   } else { lv_obj_add_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN); pk_show_raise(false); }
   if (pk_state == PKS_OVER) {
-    lv_label_set_text(pk_b_next_l, me->chips <= 0 ? "Rebuy $1,000" : "Next hand"); lv_obj_clear_flag(pk_b_next, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(pk_b_next_l, pk_gover ? "New game" : "Next hand"); lv_obj_clear_flag(pk_b_next, LV_OBJ_FLAG_HIDDEN);
   } else lv_obj_add_flag(pk_b_next, LV_OBJ_FLAG_HIDDEN);
+  if (pk_gover && pk_state == PKS_OVER) {   // v30: knockout result
+    char t1[40], t2[48]; static const char *ord[5] = {"", "1st", "2nd", "3rd", "4th"};
+    if (pk_gover == 2) { snprintf(t1, sizeof t1, "You win!"); snprintf(t2, sizeof t2, "All %d opponents are out", g->n - 1); }
+    else { snprintf(t1, sizeof t1, "You're out"); snprintf(t2, sizeof t2, "Finished %s of %d", ord[pk_place < 1 ? 1 : pk_place > 4 ? 4 : pk_place], g->n); }
+    lv_label_set_text(pk_ov_a, t1); lv_label_set_text(pk_ov_b, t2); lv_obj_clear_flag(pk_ov, LV_OBJ_FLAG_HIDDEN);
+  } else lv_obj_add_flag(pk_ov, LV_OBJ_FLAG_HIDDEN);
   // status line
   const char *st = "";
-  if (pk_state == PKS_OVER) st = g->result[0] ? g->result : "";
+  if (pk_state == PKS_OVER) st = pk_gover ? "" : (g->result[0] ? g->result : "");
   else if (pk_state == PKS_PLAYER) st = g->street == 0 ? "Pre-flop - your move" : g->street == 1 ? "Flop - your move" : g->street == 2 ? "Turn - your move" : "River - your move";
   else if (pk_state == PKS_RUNOUT) st = "All in - dealing...";
   else if (pk_in_hand && me->folded) st = "You folded";
@@ -113,6 +130,15 @@ static void pk_next_turn() {
   if (g->over) {
     pk_state = PKS_OVER; pk_s.chips = (uint32_t)(g->p[0].chips > 0 ? g->p[0].chips : 0); pk_s.hands++;
     if (pk_s.chips > pk_s.best) pk_s.best = pk_s.chips;
+    int alive = 0, ties = 0;   // knockout: a bot at 0 chips after the hand is out for the rest of the game
+    for (int j = 1; j < g->n; j++) {
+      if (g->p[j].chips > 0) alive++;
+      else if (!pk_botout[j]) { pk_botout[j] = true; if (pk_hstart[j] > pk_hstart[0]) ties++; }   // knocked out in this very hand: the bigger stack finishes higher
+      pk_s.bots[j - 1] = (uint16_t)(g->p[j].chips > 0 ? g->p[j].chips : 0);
+    }
+    pk_s.active = 1;
+    if (pk_s.chips == 0) { pk_gover = 1; pk_place = 1 + alive + ties; pk_s.played++; pk_s.active = 0; }
+    else if (alive == 0) { pk_gover = 2; pk_s.won++; pk_s.played++; pk_s.active = 0; }
     pk_save();
   } else if (g->runout) { pk_state = PKS_RUNOUT; pk_wait = millis() + 900; }
   else if (g->cur == 0) { pk_state = PKS_PLAYER; }
@@ -121,8 +147,8 @@ static void pk_next_turn() {
 }
 static void pk_start_hand() {
   PkGame *g = &pk_g;
-  for (int j = 1; j < g->n; j++) if (g->p[j].chips <= 0) { g->p[j].chips = PK_START; }   // a busted bot is replaced by a fresh stack
-  g->p[0].chips = (int)pk_s.chips; g->p[0].won = 0;
+  g->p[0].chips = (int)pk_s.chips; g->p[0].won = 0;   // v30: no rebuys - a bot at 0 chips stays out (the engine seats only players with chips)
+  for (int j = 0; j < g->n; j++) pk_hstart[j] = g->p[j].chips;
   g->difficulty = pk_s.diff;
   pk_show_raise(false);
   if (g->p[0].chips <= 0) { pk_in_hand = false; pk_state = PKS_OVER; pk_refresh(); return; }
@@ -147,7 +173,7 @@ static void pk_rz_cb(lv_event_t *e) {
 }
 static void pk_next_cb(lv_event_t *) {
   if (pk_state != PKS_OVER) return;
-  if (pk_g.p[0].chips <= 0) { pk_s.chips = PK_START; pk_s.rebuys++; pk_save(); }
+  if (pk_gover) { pk_gover = 0; pk_s.active = 0; pk_new_game(); pk_start_hand(); return; }   // "New game": everyone back to the start stack
   pk_start_hand();
 }
 static void pk_timer_cb(lv_timer_t *) {
@@ -161,21 +187,27 @@ static void pk_timer_cb(lv_timer_t *) {
   } else if (pk_state == PKS_RUNOUT && millis() >= pk_wait) { pk_end_round(&pk_g); pk_next_turn(); }
 }
 static void pk_start_refresh() {
-  char b[64], m[16];
+  char b[72], m[16];
   pk_money(m, sizeof m, pk_s.chips);
-  if (pk_s.chips == 0) snprintf(b, sizeof b, "Busted - %s, %d bots", PK_DIFF[pk_s.diff], pk_s.nbots);
-  else snprintf(b, sizeof b, "Bankroll %s - %s, %d bots", m, PK_DIFF[pk_s.diff], pk_s.nbots);
-  lv_label_set_text(pk_st.info, b); lv_label_set_text(pk_st.play_l, pk_s.chips == 0 ? "Rebuy $1,000" : "Play");
+  int left = 0; for (int j = 0; j < pk_s.nbots; j++) if (pk_s.bots[j] > 0) left++;
+  if (pk_s.active && pk_s.chips > 0) snprintf(b, sizeof b, "Game on - you %s, %d of %d bots left", m, left, pk_s.nbots);
+  else snprintf(b, sizeof b, "Knockout - %s, %d bots - won %d of %d", PK_DIFF[pk_s.diff], pk_s.nbots, pk_s.won, pk_s.played);
+  lv_label_set_text(pk_st.info, b); lv_label_set_text(pk_st.play_l, pk_s.active && pk_s.chips > 0 ? "Continue" : "Play");
   lv_label_set_text(pk_set_l[0], PK_DIFF[pk_s.diff]); snprintf(b, sizeof b, "%d bots", pk_s.nbots); lv_label_set_text(pk_set_l[1], b);
+  lv_label_set_text(pk_set_l[2], pk_s.active ? "Reset" : "Fresh");
 }
+static void pk_setup_players();
+static void pk_new_game() { pk_s.chips = PK_START; for (int j = 0; j < 3; j++) pk_s.bots[j] = PK_START; pk_s.active = 0; pk_gover = 0; memset(pk_botout, 0, sizeof pk_botout); pk_setup_players(); }
 static void pk_setup_players() {
   PkGame *g = &pk_g; int nb = pk_s.nbots;
   memset(g, 0, sizeof *g); g->n = nb + 1; g->dealer = g->n - 1;
   g->p[0].human = true; snprintf(g->p[0].name, sizeof g->p[0].name, "You"); g->p[0].chips = (int)pk_s.chips;
+  bool resume = pk_s.active != 0;   // v30: a game in progress comes back with its stacks (0 = already out)
   static const char *nm3[3] = {"Penny", "Sam", "Rex"}; static const int pe3[3] = {PK_CAUTIOUS, PK_BALANCED, PK_BOLD};
   static const char *nm2[2] = {"Sam", "Rex"}; static const int pe2[2] = {PK_BALANCED, PK_BOLD};
   for (int j = 1; j <= nb; j++) {
-    snprintf(g->p[j].name, sizeof g->p[j].name, "%s", nb == 3 ? nm3[j - 1] : nm2[j - 1]); g->p[j].pers = nb == 3 ? pe3[j - 1] : pe2[j - 1]; g->p[j].chips = PK_START;
+    snprintf(g->p[j].name, sizeof g->p[j].name, "%s", nb == 3 ? nm3[j - 1] : nm2[j - 1]); g->p[j].pers = nb == 3 ? pe3[j - 1] : pe2[j - 1]; g->p[j].chips = resume ? (int)pk_s.bots[j - 1] : PK_START;
+    pk_botout[j] = g->p[j].chips <= 0;
     pk_slot[j] = nb == 3 ? j - 1 : (j == 1 ? 0 : 2);
   }
   for (int sl = 0; sl < 3; sl++) { bool used = false; for (int j = 1; j <= nb; j++) if (pk_slot[j] == sl) used = true; if (used) lv_obj_clear_flag(pk_seat[sl].cont, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(pk_seat[sl].cont, LV_OBJ_FLAG_HIDDEN); }
@@ -183,25 +215,35 @@ static void pk_setup_players() {
 static void pk_show(lv_obj_t *p) { lv_obj_add_flag(pk_p_start, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_p_set, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_p_play, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(p, LV_OBJ_FLAG_HIDDEN); gm_pull_reset(&pk_pull); }
 static void pk_set_cb(lv_event_t *e) {   // Settings rows: tap cycles the value, saved right away
   int id = (int)(intptr_t)lv_event_get_user_data(e);
-  if (id == 1) pk_s.diff = (pk_s.diff + 1) % 3; else pk_s.nbots = pk_s.nbots == 3 ? 2 : 3;
+  if (id == 1) pk_s.diff = (pk_s.diff + 1) % 3;
+  else if (id == 2) { pk_s.nbots = pk_s.nbots == 3 ? 2 : 3; pk_s.active = 0; pk_s.chips = PK_START; }   // another table size = a new game
+  else { if (pk_s.active && pk_s.chips > 0) pk_s.played++; pk_s.active = 0; pk_s.chips = PK_START; }   // New game (abandoning one counts as played)
   pk_save(); pk_start_refresh();
 }
 static void pk_settings_cb(lv_event_t *) { pk_start_refresh(); pk_show(pk_p_set); }
 static void pk_set_done_cb(lv_event_t *) { pk_start_refresh(); pk_show(pk_p_start); }
 static void pk_play_cb(lv_event_t *) {
-  if (pk_s.chips == 0) { pk_s.chips = PK_START; pk_s.rebuys++; pk_save(); }
-  pk_setup_players();
+  if (pk_s.active && pk_s.chips == 0) { pk_s.played++; pk_s.active = 0; }   // left while all-in and busted: that game is over
+  if (!pk_s.active) { pk_s.chips = PK_START; for (int j = 0; j < 3; j++) pk_s.bots[j] = PK_START; }
+  pk_gover = 0; memset(pk_botout, 0, sizeof pk_botout);
+  pk_setup_players(); pk_save();
   for (int i = 0; i < 5; i++) pk_bc[i].last = -9;
   pk_in_hand = false; pk_g.nb = 0; pk_show(pk_p_play); pk_start_hand();
 }
 static void pk_exit_btn_cb(lv_event_t *) { void (*cb)(void) = pk_exit_cb; if (cb) cb(); }   // hub closes us async; poker_close() saves a hand in progress
+static void pk_leave_commit() {   // leaving mid-hand: your chips already bet are lost (a fold); the bots go back to their stacks from the start of the hand
+  if (!(pk_in_hand && !pk_g.over)) return;
+  pk_s.chips = (uint32_t)(pk_g.p[0].chips > 0 ? pk_g.p[0].chips : 0);
+  for (int j = 1; j < pk_g.n; j++) pk_s.bots[j - 1] = (uint16_t)(pk_hstart[j] > 0 ? pk_hstart[j] : 0);
+  pk_s.active = 1;
+}
 static void pk_menu_cb(lv_event_t *) {
-  if (pk_in_hand && !pk_g.over) pk_s.chips = (uint32_t)(pk_g.p[0].chips > 0 ? pk_g.p[0].chips : 0);   // leaving mid-hand: chips already bet are lost (counts as a fold)
+  pk_leave_commit();
   pk_save(); pk_in_hand = false; pk_state = PKS_MENU; pk_start_refresh(); pk_show(pk_p_start);
 }
 bool poker_running(void) { return poker_root && pk_state != PKS_MENU; }
 void poker_close(void) {
-  if (poker_root && pk_in_hand && !pk_g.over) { pk_s.chips = (uint32_t)(pk_g.p[0].chips > 0 ? pk_g.p[0].chips : 0); pk_save(); }
+  if (poker_root && pk_in_hand && !pk_g.over) { pk_leave_commit(); pk_save(); }
   pk_state = PKS_MENU; pk_in_hand = false;
   if (pk_tm) { lv_timer_del(pk_tm); pk_tm = NULL; }
   if (poker_root) { lv_obj_t *r = poker_root; poker_root = NULL; lv_obj_del(r); }   // never called from inside one of our own event handlers
@@ -224,8 +266,8 @@ void poker_open(lv_obj_t *parent, void (*on_exit)(void)) {
   gm_start_build(&pk_st, pk_p_start, "Poker", "Texas Hold'em, blinds $10/$20. In a game, swipe down from the top for the menu.", pk_play_cb, pk_settings_cb, pk_exit_btn_cb);
   pk_p_set = gm_panel(poker_root);
   { lv_obj_t *list = gm_settings_build(pk_p_set, "Poker settings", pk_set_done_cb);
-    gm_row(list, "Difficulty", 1, pk_set_cb, &pk_set_l[0]); gm_row(list, "Opponents", 2, pk_set_cb, &pk_set_l[1]);
-    lv_obj_t *h = ui_label(pk_p_set, &lv_font_montserrat_12, C_GREY, 220, "Tap a row to change it. Saved with your bankroll."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 170); }
+    gm_row(list, "Difficulty", 1, pk_set_cb, &pk_set_l[0]); gm_row(list, "Opponents", 2, pk_set_cb, &pk_set_l[1]); gm_row(list, "New game", 3, pk_set_cb, &pk_set_l[2]);
+    lv_obj_t *h = ui_label(pk_p_set, &lv_font_montserrat_12, C_GREY, 220, "Tap a row to change it. A new table size starts a new game."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 170); }
 
   // ---- table ----
   pk_p_play = gm_panel(poker_root);
@@ -249,6 +291,10 @@ void poker_open(lv_obj_t *parent, void (*on_exit)(void)) {
   pk_me_d = gm_box(pk_p_play, 266, 241, 14, 14, C_TEXT, LV_RADIUS_CIRCLE, 0, 0);
   { lv_obj_t *d = ui_label(pk_me_d, &lv_font_montserrat_12, 0xFFFFFF, 0, "D"); lv_obj_center(d); lv_obj_clear_flag(d, LV_OBJ_FLAG_CLICKABLE); }
   lv_obj_add_flag(pk_me_d, LV_OBJ_FLAG_HIDDEN);
+  // knockout result (v30): shown over the table when you are out or have won
+  pk_ov = gm_box(pk_p_play, 60, 160, 240, 96, 0xFFFFFF, 10, 1, C_LINE); lv_obj_add_flag(pk_ov, LV_OBJ_FLAG_HIDDEN);
+  pk_ov_a = ui_label(pk_ov, &lv_font_montserrat_20, C_TEXT, 220, ""); lv_obj_align(pk_ov_a, LV_ALIGN_TOP_MID, 0, 18); lv_obj_clear_flag(pk_ov_a, LV_OBJ_FLAG_CLICKABLE);
+  pk_ov_b = ui_label(pk_ov, &lv_font_montserrat_14, C_GREY, 220, ""); lv_obj_align(pk_ov_b, LV_ALIGN_TOP_MID, 0, 56); lv_obj_clear_flag(pk_ov_b, LV_OBJ_FLAG_CLICKABLE);
   // raise sizes (shown after tapping Raise)
   pk_rzrow = gm_box(pk_p_play, 0, 262, 360, 26, 0xFFFFFFFFu, 0, 0, 0); lv_obj_add_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN);
   { static const char *rzt[4] = {"Min", "50%", "Pot", "All-in"};

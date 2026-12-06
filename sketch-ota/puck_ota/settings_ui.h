@@ -187,6 +187,7 @@ static void mic_test_cb(lv_event_t *e) {
   mt_state = 1; mt_t0 = millis(); lv_label_set_text(sub_hint, "Speak now (3 s)...");
 }
 static void pw_sleep_cb(lv_event_t *e) { pw_request_sleep("Settings > Battery"); }   // handled in loop() by pw_tick()
+static void ps_scr_cb(lv_event_t *e) { ps_cycle_screen(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), ps_screen_text()); }
 static void pw_auto_cb(lv_event_t *e) { pw_cycle_auto(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), pw_auto_text()); }
 // ---------- Date & time (v20): +/- pickers, written to the system clock and the RTC chip ----------
 static int cs_f[5];                 // 0 day, 1 month, 2 year, 3 hour, 4 minute
@@ -263,7 +264,7 @@ static void sub_refresh() {   // 1 Hz live values
     if (g_bat.ok && g_bat.present) {
       bat_level_text(b, sizeof b); ui_set_text(sub_val[0], b);
       snprintf(b, sizeof b, "%.2f V", g_bat.mv / 1000.f); ui_set_text(sub_val[1], b);
-      snprintf(b, sizeof b, "%+d mA", g_bat.ma); ui_set_text(sub_val[2], b);
+      snprintf(b, sizeof b, "%+d mA (avg %+d)", g_bat.ma, g_bat.avg_ma);   // v30: instant and averaged draw, to compare idle settings ui_set_text(sub_val[2], b);
     } else { ui_set_text(sub_val[0], g_bat.ok ? "None" : "--"); ui_set_text(sub_val[1], g_bat.ok ? "-" : "--"); ui_set_text(sub_val[2], "-"); }
     bat_state_text(b, sizeof b); ui_set_text(sub_val[3], b);
   } else if (sub_kind == SET_ABOUT) {
@@ -336,6 +337,8 @@ static void sub_open(int kind) {
       sub_lbl = ui_label(sub, &lv_font_montserrat_14, C_TEXT, 0, b); lv_obj_align(sub_lbl, LV_ALIGN_TOP_MID, 80, 92);
       sub_slider = mk_slider(128, 10, 100, g_bright);
       lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_VALUE_CHANGED, NULL); lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_RELEASED, NULL);
+      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 170, 36, ps_screen_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 150); lv_obj_add_event_cb(t, ps_scr_cb, LV_EVENT_CLICKED, l); }   // v30
+      { lv_obj_t *h = ui_label(sub, &lv_font_montserrat_12, C_GREY, 230, "Dims at half the time. Stays on while charging or recording."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 196); }
       break;
     case SET_CLOCK:
       cs_build();

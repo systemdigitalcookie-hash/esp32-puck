@@ -26,13 +26,22 @@ void Lvgl_Display_LCD( lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_
   lv_flush_us += micros() - t0; lv_flush_cnt++; lv_flush_px += (area->x2 - area->x1 + 1) * (area->y2 - area->y1 + 1);
   lv_disp_flush_ready( disp_drv );
 }
+// v30: the CST816 reads edge touches too far inward (and loses the outermost ~10 px of the round panel). Past EDGE_K px from the centre on an axis the
+// coordinate is stretched outward by 1.25x, clamped to the panel; inside that zone nothing moves, so small buttons in the middle stay exact.
+#define EDGE_K 100
+static inline int edge_out(int v) {
+  int d = v - 180, a = d < 0 ? -d : d;
+  if (a > EDGE_K) a = EDGE_K + ((a - EDGE_K) * 5) / 4;
+  if (a > 179) a = 179;
+  return 180 + (d < 0 ? -a : a);
+}
 /*Read the touchpad*/
 void Lvgl_Touchpad_Read( lv_indev_drv_t * indev_drv, lv_indev_data_t * data )
 {
   Touch_Read_Data();
   if (touch_data.points != 0x00) {
-    data->point.x = touch_data.x;
-    data->point.y = touch_data.y;
+    data->point.x = edge_out(touch_data.x);
+    data->point.y = edge_out(touch_data.y);
     data->state = LV_INDEV_STATE_PR;
     // printf("LVGL : X=%u Y=%u points=%d\r\n",  touch_data.x , touch_data.y,touch_data.points);
   } else {

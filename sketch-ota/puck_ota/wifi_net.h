@@ -30,6 +30,7 @@ static volatile bool wn_radio_ok = false, wn_ap_ok = false;
 static volatile int wn_radio_err = 0, wn_scan_rc = 0;
 static uint32_t wn_ram0_k = 0;
 static char wn_boot_info[40] = "";   // v29: how the last auto-connect went, e.g. "Auto: 2 saved, tried 1, err 15" (shown in Settings > Wi-Fi when offline)
+static volatile bool wn_hold = false;  // v30: screen off and idle -> skip the offline reconnect retries (set by power_save.h)
 static volatile bool wn_kick = false; // v29: retry the saved networks right now (portal just closed)
 static void wn_diag(char *o, size_t n) {   // short enough for one 240 px line, e.g. "Radio ok | scan 0 | AP | RAM 52/30K"
   char r[12]; if (wn_radio_ok) snprintf(r, sizeof r, "ok"); else snprintf(r, sizeof r, "ERR %d", wn_radio_err);
@@ -39,6 +40,13 @@ static void wn_diag(char *o, size_t n) {   // short enough for one 240 px line, 
 static void wn_on_event(WiFiEvent_t ev, WiFiEventInfo_t info);
 static WiFiManager *wn_wm = NULL;   // non-blocking setup portal (v27), NULL when closed
 static bool wn_wm_on() { return wn_wm != NULL; }
+// v30: a phone is (or was in the last 60 s) on the Puck-Setup hotspot -> do not auto-sleep under it
+static bool wn_portal_client() {
+  static uint32_t seen = 0;
+  if (!wn_wm) { seen = 0; return false; }
+  if ((WiFi.getMode() & WIFI_MODE_AP) && WiFi.softAPgetStationNum() > 0) seen = millis() ? millis() : 1;
+  return seen && millis() - seen < 60000;
+}
 // v27: start the radio once, early in setup() (before the UI takes internal RAM), and record why if it fails
 static bool wn_radio_init() {
   static bool ev = false; if (!ev) { ev = true; WiFi.onEvent(wn_on_event); }
@@ -265,7 +273,7 @@ static bool wn_service() {
   }
   if (wn_req_auto && !wn_wm) { wn_req_auto = false; online_now = wn_auto_connect(); }
   // offline with saved networks: retry every minute (v29: was 2)
-  if (!wn_wm && WiFi.status() != WL_CONNECTED && wn_nsaved && (wn_kick || millis() - last_retry > 60000)) { wn_kick = false; last_retry = millis(); online_now = wn_auto_connect(); }
+  if (!wn_wm && WiFi.status() != WL_CONNECTED && wn_nsaved && !wn_hold && (wn_kick || millis() - last_retry > 60000)) { wn_kick = false; last_retry = millis(); online_now = wn_auto_connect(); }
   if (online_now) { wn_boot_info[0] = 0; wn_time_once(); }
   return online_now;
 }

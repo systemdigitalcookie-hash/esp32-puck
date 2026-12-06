@@ -31,7 +31,7 @@ static void sb_screen(bool on) {
     Serial.println("[button] screen off");
   } else {
     LCD_Power(true);
-    sb_off = false;
+    sb_off = false; lv_disp_trig_activity(NULL);
     lv_obj_invalidate(lv_scr_act());        // repaint everything before the light comes back
     lv_refr_now(NULL);
     Set_Backlight(g_bright);
@@ -47,7 +47,7 @@ static void sb_poll() {
   if (!sb_armed) { if (!raw) { sb_armed = true; sb_level = false; } return; }   // held at boot: wait for a release first
   if (raw != sb_level) {
     sb_level = raw;
-    if (raw) { sb_down_t = now; sb_stage = 0; }
+    if (raw) { sb_down_t = now; sb_stage = 0; lv_disp_trig_activity(NULL); }
     else if (sb_stage == 0) sb_screen(sb_off);                                 // short press: toggle
   } else if (raw && sb_stage < 1 && now - sb_down_t >= SB_LONG_MS) {
     sb_stage = 1;
