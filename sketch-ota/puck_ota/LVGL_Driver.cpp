@@ -28,6 +28,8 @@ void Lvgl_Display_LCD( lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_
 }
 // v30: the CST816 reads edge touches too far inward (and loses the outermost ~10 px of the round panel). Past EDGE_K px from the centre on an axis the
 // coordinate is stretched outward by 1.25x, clamped to the panel; inside that zone nothing moves, so small buttons in the middle stay exact.
+// v44 review: monotonic and continuous, so it cannot make a control unreachable; but rim taps stay unreliable, so controls must also pass the
+// 150 px safe-circle rule (ui_safe_tap.h). A raw touch at 140 px out on an axis lands at 150 px.
 #define EDGE_K 100
 static inline int edge_out(int v) {
   int d = v - 180, a = d < 0 ? -d : d;
@@ -47,7 +49,9 @@ void Lvgl_Touchpad_Read( lv_indev_drv_t * indev_drv, lv_indev_data_t * data )
     data->point.x = edge_out(touch_data.x);
     data->point.y = edge_out(touch_data.y);
     data->state = LV_INDEV_STATE_PR;
-    // printf("LVGL : X=%u Y=%u points=%d\r\n",  touch_data.x , touch_data.y,touch_data.points);
+#ifdef TOUCH_LOG   // v44: build with -DTOUCH_LOG to log raw CST816 -> mapped points (to re-check edge_out on a real puck)
+    { static uint32_t t; if (millis() - t > 120) { t = millis(); Serial.printf("[touch] raw %d,%d -> %d,%d\n", touch_data.x, touch_data.y, data->point.x, data->point.y); } }
+#endif
   } else {
     data->state = LV_INDEV_STATE_REL;
   }

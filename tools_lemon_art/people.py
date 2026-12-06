@@ -91,7 +91,8 @@ def person(name, frame):
 # ---- bubbles (28x28) ----
 def bubble(kind):
     c = C(30, 32)
-    cols = {'buy': (232, 250, 226), 'price': (255, 232, 226), 'out': (236, 238, 242), 'gone': (255, 244, 214), 'love': (255, 232, 244), 'meh': (240, 236, 250)}
+    cols = {'buy': (232, 250, 226), 'price': (255, 232, 226), 'out': (236, 238, 242), 'gone': (255, 244, 214), 'love': (255, 232, 244), 'meh': (240, 236, 250),
+            'sour': (250, 248, 210), 'sweet': (248, 240, 250), 'warm': (255, 232, 220), 'icy': (226, 240, 255), 'weak': (232, 242, 250), 'rival': (255, 236, 226)}
     bg = cols[kind]
     c.poly([(8, 24), (14, 31), (17, 24)], bg, INK, 1)
     c.rect(1, 1, 29, 25, bg, INK, 1.2, 8); c.poly([(9, 23.5), (14, 29.5), (16.5, 23.5)], bg, None, 0)
@@ -109,5 +110,19 @@ def bubble(kind):
         c.ell(7, 5, 23, 21, WHITE, INK, 1); c.line([(15, 13), (15, 8)], INK, 1.2); c.line([(15, 13), (19, 15)], INK, 1.2)
     elif kind == 'meh':    # bought, but did not like the taste
         c.ell(7, 4, 23, 20, (255, 224, 110), INK, 1); c.ell(11, 9, 13, 11, INK, None, 0); c.ell(17, 9, 19, 11, INK, None, 0); c.arc(10.5, 14, 19.5, 21, 200, 340, INK, 1.1)
+    elif kind == 'sour':   # too sour: a lemon with a pucker
+        lemon_shape(c, 15, 13, 16, 12, YEL, INK, 1, leaf=False, shine=False); c.line([(10, 10), (13, 12)], INK, 1.1); c.line([(20, 10), (17, 12)], INK, 1.1); c.ell(13, 15, 17, 18, INK, None, 0)
+    elif kind == 'sweet':  # too sweet: sugar cubes with a plus
+        c.rect(6, 11, 13, 18, WHITE, INK, 1, 1); c.rect(13, 11, 20, 18, WHITE, INK, 1, 1); c.rect(9.5, 4.5, 16.5, 11, WHITE, INK, 1, 1); c.line([(22, 5), (22, 11)], RED, 1.6); c.line([(19, 8), (25, 8)], RED, 1.6)
+    elif kind == 'warm':   # too warm: thermometer running hot
+        c.rect(12.5, 3, 17.5, 16, WHITE, INK, 1, 2.5); c.ell(10.5, 13, 19.5, 22, RED, INK, 1); c.rect(14, 8, 16, 16, RED, None, 0)
+        for y in (6, 9, 12): c.line([(19.5, y), (22, y)], INK, .9)
+    elif kind == 'icy':    # too icy: a cube with frost lines
+        c.rect(8, 6, 22, 20, BLUE_L, INK, 1, 2); c.line([(15, 8), (15, 18)], WHITE, 1.3); c.line([(10, 13), (20, 13)], WHITE, 1.3); c.line([(11, 9), (19, 17)], WHITE, 1); c.line([(19, 9), (11, 17)], WHITE, 1)
+    elif kind == 'weak':   # too weak / watery: a drop
+        c.poly([(15, 3), (9, 14), (21, 14)], BLUE, None, 0); c.ell(9, 9, 21, 21, BLUE, INK, 1); c.poly([(15, 3.5), (9.4, 13.5), (20.6, 13.5)], BLUE, None, 0)
+        c.line([(15, 3), (9.3, 13.4)], INK, 1); c.line([(15, 3), (20.7, 13.4)], INK, 1); c.ell(12, 13, 14.5, 16, WHITE, None, 0)
+    elif kind == 'rival':  # went to the cheaper rival: arrow to a red stand
+        c.rect(14, 10, 24, 20, RED, INK, 1, 1); c.rect(13, 6, 25, 10, WHITE, INK, 1, 1); c.line([(4, 14), (11, 14)], INK, 1.6); c.poly([(9, 10.5), (13, 14), (9, 17.5)], INK, None, 0)
     return c.done()
-BUBBLES = ['buy', 'love', 'price', 'out', 'gone', 'meh']
+BUBBLES = ['buy', 'love', 'price', 'out', 'gone', 'meh', 'sour', 'sweet', 'warm', 'icy', 'weak', 'rival']

@@ -53,13 +53,13 @@ static lv_obj_t *gm_row(lv_obj_t *list, const char *name, int id, lv_event_cb_t 
 // A thin grabber bar sits at the top edge during play. Swipe down from the top edge (or tap the bar area) -> a small pill
 // with buttons slides in; it hides again after 3 s, or on a tap anywhere else (that tap is swallowed so it never hits a card/piece).
 // The edge strip only covers y 0..40 in the middle, where no game puts a tappable control. Games call gm_pull_tick() from their timer.
-typedef struct { lv_obj_t *strip, *grab, *scrim, *sheet; lv_coord_t y0; bool armed, shown; uint32_t t; } GmPull;
+typedef struct { lv_obj_t *strip, *grab, *scrim, *sheet; lv_coord_t y0; bool armed, shown; uint32_t t; lv_coord_t y_on; } GmPull;   // y_on: where the pill lands (0 = 30)
 static void gm_pull_show(GmPull *p, bool on) {
   if (!p->sheet || on == p->shown) { if (on) p->t = millis(); return; }
   p->shown = on; p->t = millis();
   if (on) {
     lv_obj_clear_flag(p->scrim, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(p->scrim);
-    lv_anim_t a; lv_anim_init(&a); lv_anim_set_var(&a, p->sheet); lv_anim_set_values(&a, -52, 30); lv_anim_set_time(&a, 160);
+    lv_anim_t a; lv_anim_init(&a); lv_anim_set_var(&a, p->sheet); lv_anim_set_values(&a, -52, p->y_on ? p->y_on : 30); lv_anim_set_time(&a, 160);
     lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_y); lv_anim_set_path_cb(&a, lv_anim_path_ease_out); lv_anim_start(&a);
   } else { lv_anim_del(p->sheet, NULL); lv_obj_add_flag(p->scrim, LV_OBJ_FLAG_HIDDEN); }
 }
@@ -76,6 +76,7 @@ static void gm_pull_build(GmPull *p, lv_obj_t *panel) {   // call last, so the s
   p->strip = lv_obj_create(panel); lv_obj_remove_style_all(p->strip); lv_obj_set_size(p->strip, 200, 40); lv_obj_set_pos(p->strip, 80, 0);
   lv_obj_add_flag(p->strip, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(p->strip, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
   lv_obj_add_event_cb(p->strip, gm_pull_strip_cb, LV_EVENT_ALL, p);
+  lv_obj_add_flag(p->strip, LV_OBJ_FLAG_USER_1);   // = UI_EDGE_GESTURE (ui_safe_tap.h): a deliberate edge swipe strip, not a tap target
   p->grab = gm_box(p->strip, 82, 5, 36, 4, C_LINE, 2, 0, 0);
   p->scrim = lv_obj_create(panel); lv_obj_remove_style_all(p->scrim); lv_obj_set_size(p->scrim, 360, 360); lv_obj_set_pos(p->scrim, 0, 0);
   lv_obj_set_style_bg_color(p->scrim, lv_color_hex(0x000000), 0); lv_obj_set_style_bg_opa(p->scrim, LV_OPA_10, 0);

@@ -79,3 +79,32 @@ def i_trophy(sz=16):
     c = _c(sz); s = sz / 16
     c.poly([(4 * s, 2 * s), (12 * s, 2 * s), (11 * s, 8 * s), (5 * s, 8 * s)], YEL, INK, max(.8, s)); c.rect(7 * s, 8 * s, 9 * s, 12 * s, YEL_D, INK, max(.7, s)); c.rect(4.5 * s, 12 * s, 11.5 * s, 15 * s, YEL_D, INK, max(.8, s), s)
     c.arc(1 * s, 3 * s, 6 * s, 8 * s, 90, 270, INK, max(.8, s)); c.arc(10 * s, 3 * s, 15 * s, 8 * s, 270, 90, INK, max(.8, s)); return c.done()
+
+# v44: event + storage icons
+def i_heat(sz=18):
+    c = _c(sz); s = sz / 18
+    c.rect(6.5 * s, 1.5 * s, 11.5 * s, 12 * s, WHITE, INK, max(.8, s), 2.5 * s); c.ell(4.5 * s, 9.5 * s, 13.5 * s, 17.5 * s, RED, INK, max(.8, s)); c.rect(8 * s, 5 * s, 10 * s, 12 * s, RED, None, 0)
+    for y in (4, 7): c.line([(13 * s, y * s), (16 * s, y * s)], ORG, max(1, s * 1.2))
+    return c.done()
+def i_rival(sz=18):
+    c = _c(sz); s = sz / 18
+    c.rect(3 * s, 8 * s, 15 * s, 16 * s, RED, INK, max(.8, s), s)
+    for i in range(4): c.rect((3 + i * 3) * s, 3 * s, (6 + i * 3) * s, 8 * s, RED_D if i % 2 == 0 else WHITE, INK, max(.7, s * .8))
+    c.text(9 * s, 12 * s, '$', 7 * s, WHITE, 'ExtraBold', 'mm'); return c.done()
+def i_inspect(sz=18):
+    c = _c(sz); s = sz / 18
+    c.rect(3.5 * s, 2.5 * s, 14.5 * s, 16.5 * s, WOOD_L, INK, max(.8, s), s); c.rect(5.5 * s, 5 * s, 12.5 * s, 15 * s, WHITE, None, 0); c.rect(6.5 * s, 1 * s, 11.5 * s, 4 * s, GREY, INK, max(.7, s * .8))
+    c.line([(6.5 * s, 10 * s), (8.5 * s, 12.5 * s), (12 * s, 7 * s)], GRN_D, max(1.2, s * 1.5)); return c.done()
+def i_fest(sz=18):
+    c = _c(sz); s = sz / 18
+    c.ell(3 * s, 1.5 * s, 10 * s, 9.5 * s, PINK, INK, max(.8, s)); c.ell(8.5 * s, 3 * s, 15.5 * s, 11 * s, BLUE, INK, max(.8, s))
+    c.line([(6.5 * s, 9.5 * s), (9 * s, 17 * s)], INK, max(.7, s * .8)); c.line([(12 * s, 11 * s), (9 * s, 17 * s)], INK, max(.7, s * .8)); return c.done()
+def i_box(sz=14):
+    c = _c(sz); s = sz / 14
+    c.rect(1.5 * s, 4 * s, 12.5 * s, 12.5 * s, WOOD_L, INK, max(.8, s), s); c.rect(1 * s, 2 * s, 13 * s, 5 * s, WOOD, INK, max(.8, s), s); c.rect(5.5 * s, 6.5 * s, 8.5 * s, 8 * s, WOOD_D, None, 0)
+    return c.done()
+def i_bin(sz=14):
+    c = _c(sz); s = sz / 14
+    c.poly([(3 * s, 4 * s), (11 * s, 4 * s), (10 * s, 13 * s), (4 * s, 13 * s)], GREY, INK, max(.8, s)); c.rect(2 * s, 2.5 * s, 12 * s, 4.5 * s, GREY_D, INK, max(.7, s * .8))
+    for x in (5.5, 7, 8.5): c.line([(x * s, 6 * s), (x * s, 11.5 * s)], GREY_D, max(.7, s * .7))
+    return c.done()
