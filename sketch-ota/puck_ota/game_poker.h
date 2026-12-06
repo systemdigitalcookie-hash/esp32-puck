@@ -67,7 +67,7 @@ static void pk_setcard(PkCardW *c, int card) {
   }
 }
 // ---------- refresh ----------
-// v47: the raise sizes replace the Fold/Call/Raise row (same spot, 44 px tall, inside the safe circle); the 5th button cancels
+// v49: the raise sizes replace the Fold/Call/Raise row (same spot, 44 px tall, inside the safe circle); the 5th button cancels
 static void pk_show_raise(bool on) {
   pk_raise_open = on;
   if (on) { lv_obj_clear_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_fold, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_call, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(pk_b_raise, LV_OBJ_FLAG_HIDDEN); }
@@ -302,7 +302,7 @@ void poker_open(lv_obj_t *parent, void (*on_exit)(void)) {
   pk_ov_a = ui_label(pk_ov, &lv_font_montserrat_20, C_TEXT, 220, ""); lv_obj_align(pk_ov_a, LV_ALIGN_TOP_MID, 0, 18); lv_obj_clear_flag(pk_ov_a, LV_OBJ_FLAG_CLICKABLE);
   pk_ov_b = ui_label(pk_ov, &lv_font_montserrat_14, C_GREY, 220, ""); lv_obj_align(pk_ov_b, LV_ALIGN_TOP_MID, 0, 56); lv_obj_clear_flag(pk_ov_b, LV_OBJ_FLAG_CLICKABLE);
   // raise sizes (shown after tapping Raise)
-  // v47 action row (Fold / Check-Call / Raise, then the raise sizes in the same spot): y 236..280, 44 px tall, no extra hit padding, inside the 150 px circle
+  // v49 action row (Fold / Check-Call / Raise, then the raise sizes in the same spot): y 236..280, 44 px tall, no extra hit padding, inside the 150 px circle
   pk_rzrow = gm_box(pk_p_play, 0, 236, 360, 44, 0xFFFFFFFFu, 0, 0, 0); lv_obj_add_flag(pk_rzrow, LV_OBJ_FLAG_HIDDEN);
   { static const char *rzt[5] = {"Min", "50%", "Pot", "All-in", LV_SYMBOL_CLOSE};
     for (int k = 0; k < 5; k++) { pk_rz[k] = pk_btn(pk_rzrow, 70 + k * 44, 0, 44, 44, rzt[k], NULL, pk_rz_cb, k); lv_obj_set_style_text_font(pk_rz[k], &lv_font_montserrat_12, 0); lv_obj_set_ext_click_area(pk_rz[k], 0); } }

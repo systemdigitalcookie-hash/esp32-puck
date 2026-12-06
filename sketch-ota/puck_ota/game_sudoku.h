@@ -82,7 +82,7 @@ static void sudoku_generate(int diff, uint8_t *sol, uint8_t *giv) {
 }
 
 #ifndef SUDOKU_LOGIC_ONLY
-// v47 layout (edge-tap rule, ui_safe_tap.h): board 198 px (22 px cells, view only) with 66x66 box hit areas; zoom view = 3x3 of 44 px cells + 5x2 pad of 44 px
+// v49 layout (edge-tap rule, ui_safe_tap.h): board 198 px (22 px cells, view only) with 66x66 box hit areas; zoom view = 3x3 of 44 px cells + 5x2 pad of 44 px
 #define SDK_BX 81
 #define SDK_BY 72
 #define SDK_CS 22
@@ -259,7 +259,7 @@ static lv_obj_t *sdk_rect(lv_obj_t *p, int x, int y, int w, int h, uint32_t col)
   return o;
 }
 static lv_obj_t *sdk_row(lv_obj_t *list, const char *name, int id, lv_obj_t **sub) {
-  lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 200, 46);   // v47: 200 wide, 4 rows y 70..254: inside the safe circle
+  lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 200, 46);   // v49: 200 wide, 4 rows y 70..254: inside the safe circle
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(r, lv_color_hex(C_BG), 0);
   lv_obj_set_style_bg_color(r, lv_color_hex(C_PRESS), LV_STATE_PRESSED);
@@ -287,7 +287,7 @@ void sudoku_open(lv_obj_t *parent, void (*on_exit)(void)) {
   lv_obj_t *bk = ui_btn(sdk_p_start, 94, 32, "Back", NULL); lv_obj_align(bk, LV_ALIGN_TOP_MID, 0, 282);
   lv_obj_add_event_cb(bk, sdk_exit_btn_cb, LV_EVENT_CLICKED, NULL);
 
-  // ---- play (v47: board is view-only; tap a box -> zoom view with 44 px cells + a big number pad, all inside the safe circle) ----
+  // ---- play (v49: board is view-only; tap a box -> zoom view with 44 px cells + a big number pad, all inside the safe circle) ----
   sdk_p_play = sdk_panel(sudoku_root);
   sdk_hdr = ui_label(sdk_p_play, &lv_font_montserrat_14, C_TEXT, 0, ""); lv_obj_align(sdk_hdr, LV_ALIGN_TOP_MID, 0, 28);
   { lv_obj_t *h = ui_label(sdk_p_play, &lv_font_montserrat_12, C_GREY, 0, "Tap a box to zoom in"); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 50); }

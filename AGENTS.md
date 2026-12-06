@@ -17,9 +17,9 @@
   (grow small art with `lv_obj_set_ext_click_area`). Rule + checker: `sketch-ota/puck_ota/ui_safe_tap.h` (`ui_safe_tap_check()`, debug overlay
   `ui_safe_tap_overlay()`; flag deliberate edge-swipe strips with `UI_EDGE_GESTURE`). Run it in the host sim on every new/changed screen
   (`tests/sim/run.sh lemon check` must print PASS; add a sim_<app>.cpp that visits your screens, see sim_lemon.cpp; `tests/sim/run.sh apps` checks the hub, Sudoku, Poker and Chinese chess
-  (all pass since v47) and plays them through real taps; `apps fuzz <seed>` is a slow random-tap fuzz; `apps shots` + `sheet.py --hit` render the hit boxes). The sim builds LVGL from repo/ once into tests/sim/work/ (gitignored). Touch: LVGL_Driver.cpp edge_out (v30)
+  (all pass since v49) and plays them through real taps; `apps fuzz <seed>` is a slow random-tap fuzz; `apps shots` + `sheet.py --hit` render the hit boxes). The sim builds LVGL from repo/ once into tests/sim/work/ (gitignored). Touch: LVGL_Driver.cpp edge_out (v30)
   stretches edge touches; build with -DTOUCH_LOG to log raw -> mapped points on a real puck.
-- Board games (v47): Sudoku's 9x9 board is view-only (22 px cells); tap one of 9 boxes (66x66 hit) -> zoom view with 3x3 44 px cells + 5x2 pad + prev/next box + Board
+- Board games (v49): Sudoku's 9x9 board is view-only (22 px cells); tap one of 9 boxes (66x66 hit) -> zoom view with 3x3 44 px cells + 5x2 pad + prev/next box + Board
   (save format unchanged). Chinese chess keeps a full-panel touch surface (exempt as a cover surface), a grid whose 90 points are all <= 147 px from the centre, and taps
   snap to your pieces / legal targets within ~20 px; Undo lives in the swipe-down menu. Poker: Fold/Call/Raise and the raise sizes share one 44 px row at y 236.
   Shared: gm_pull pill lands at y 80 with 44 px buttons; start/settings Back/Done is 94x32 + 6 ext at y 282; gm_row is 200 wide.

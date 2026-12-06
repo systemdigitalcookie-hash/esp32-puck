@@ -1,4 +1,4 @@
-// Edge-tap check + behaviour tests for the Games hub and the other games (v47): ./run.sh apps [shots]
+// Edge-tap check + behaviour tests for the Games hub and the other games (v49): ./run.sh apps [shots]
 // Visits every screen/state of the hub, Sudoku, Poker and Chinese chess, runs ui_safe_tap on each, and plays a little through real taps.
 #include "sim.h"
 #include "sim_rtos.h"

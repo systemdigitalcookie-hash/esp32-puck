@@ -9,7 +9,7 @@
 #include "xq_logic.h"
 
 #define XQ_CW 25           // v30: board 8% smaller so the corner points sit ~12 px further from the round rim (corner radius 164 -> 152 px)
-#define XQ_CH 24            // v47: grid 200x216 centred on (180,180): every intersection is <= 147 px from the centre (inside the 150 px safe circle)
+#define XQ_CH 24            // v49: grid 200x216 centred on (180,180): every intersection is <= 147 px from the centre (inside the 150 px safe circle)
 #define XQ_X0 80
 #define XQ_Y0 72
 #define XQ_R 10            // piece radius
@@ -236,7 +236,7 @@ static void xq_board_cb(lv_event_t *e) {
   if (!xq_playing || xq_ai_busy || xq_over || xq_pos.stm < 0) return;
   lv_point_t pt; lv_indev_t *in = lv_indev_get_act(); if (!in) return; lv_indev_get_point(in, &pt);
   // v30: snap to the nearest intersection; a touch up to ~1.5 cells outside the grid (edge touches read short) snaps to the border point
-  // v47: points are only 25x24 px apart, so a tap prefers the squares that matter: your own pieces and, once a piece is selected, its legal targets,
+  // v49: points are only 25x24 px apart, so a tap prefers the squares that matter: your own pieces and, once a piece is selected, its legal targets,
   // within ~20 px of the touch (nearest wins). Anything else falls back to the nearest intersection (which then just clears the selection).
   int dx = pt.x - xq_px(0) + XQ_CW / 2, dy = pt.y - xq_py(0) + XQ_CH / 2;
   if (dx < -XQ_CW || dy < -XQ_CH || dx >= XQ_CW * 10 || dy >= XQ_CH * 11) return;
@@ -302,7 +302,7 @@ void xiangqi_open(lv_obj_t *parent, void (*on_exit)(void)) {
   for (int i = 0; i < 18; i++) { xq_mk[i] = gm_box(xq_p_play, 0, 0, 10, 10, 0x4A7BD0, LV_RADIUS_CIRCLE, 0, C_RED); lv_obj_set_style_border_color(xq_mk[i], lv_color_hex(C_RED), 0); lv_obj_add_flag(xq_mk[i], LV_OBJ_FLAG_HIDDEN); }
   xq_status = ui_label(xq_p_play, &lv_font_montserrat_14, C_TEXT, 150, ""); lv_obj_align(xq_status, LV_ALIGN_TOP_MID, 0, 17);
   lv_label_set_long_mode(xq_status, LV_LABEL_LONG_DOT);
-  gm_pull_build(&xq_pull, xq_p_play);   // v24: swipe down from the top edge. v47: Undo moved up here (the bottom rim is outside the safe circle): Menu / Undo / New / Exit
+  gm_pull_build(&xq_pull, xq_p_play);   // v24: swipe down from the top edge. v49: Undo moved up here (the bottom rim is outside the safe circle): Menu / Undo / New / Exit
   lv_obj_set_size(xq_pull.sheet, 216, 52); lv_obj_set_x(xq_pull.sheet, 72); lv_obj_set_style_pad_column(xq_pull.sheet, 4, 0);
   gm_pull_btn(&xq_pull, 48, "Menu", xq_menu_cb); xq_undo_btn = gm_pull_btn(&xq_pull, 48, "Undo", xq_undo_cb); gm_pull_btn(&xq_pull, 48, "New", xq_pull_new_cb); gm_pull_btn(&xq_pull, 48, "Exit", xq_exit_btn_cb);
   for (uint32_t k = 0; k < lv_obj_get_child_cnt(xq_pull.sheet); k++) lv_obj_set_ext_click_area(lv_obj_get_child(xq_pull.sheet, k), 2);   // 52x48 hit each

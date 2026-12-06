@@ -38,7 +38,7 @@ static lv_obj_t *gm_box(lv_obj_t *p, int x, int y, int w, int h, uint32_t fill, 
 }
 // settings-style list row (menu of a game): name left, small grey detail right
 static lv_obj_t *gm_row(lv_obj_t *list, const char *name, int id, lv_event_cb_t cb, lv_obj_t **sub) {
-  lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 200, 46);   // v47: 200 wide so 4 rows fit the 150 px safe circle
+  lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r); lv_obj_set_size(r, 200, 46);   // v49: 200 wide so 4 rows fit the 150 px safe circle
   lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(r, lv_color_hex(C_BG), 0);
   lv_obj_set_style_bg_color(r, lv_color_hex(C_PRESS), LV_STATE_PRESSED);
@@ -82,7 +82,7 @@ static void gm_pull_build(GmPull *p, lv_obj_t *panel) {   // call last, so the s
   lv_obj_set_style_bg_color(p->scrim, lv_color_hex(0x000000), 0); lv_obj_set_style_bg_opa(p->scrim, LV_OPA_10, 0);
   lv_obj_add_flag(p->scrim, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(p->scrim, LV_OBJ_FLAG_SCROLLABLE); lv_obj_add_flag(p->scrim, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_event_cb(p->scrim, gm_pull_scrim_cb, LV_EVENT_CLICKED, p);
-  p->sheet = lv_obj_create(p->scrim); lv_obj_remove_style_all(p->sheet); lv_obj_set_size(p->sheet, 204, 52); lv_obj_set_pos(p->sheet, 78, 80); p->y_on = 80;   // v47: pill lands at y 80 with 44 px buttons (inside the safe circle)
+  p->sheet = lv_obj_create(p->scrim); lv_obj_remove_style_all(p->sheet); lv_obj_set_size(p->sheet, 204, 52); lv_obj_set_pos(p->sheet, 78, 80); p->y_on = 80;   // v49: pill lands at y 80 with 44 px buttons (inside the safe circle)
   lv_obj_set_style_bg_color(p->sheet, lv_color_hex(C_BG), 0); lv_obj_set_style_bg_opa(p->sheet, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(p->sheet, 26, 0); lv_obj_set_style_border_width(p->sheet, 1, 0); lv_obj_set_style_border_color(p->sheet, lv_color_hex(C_LINE), 0);
   lv_obj_add_flag(p->sheet, LV_OBJ_FLAG_CLICKABLE);   // taps on the pill's gaps do not fall through to the scrim
@@ -110,7 +110,7 @@ static void gm_start_build(GmStart *g, lv_obj_t *panel, const char *title, const
   lv_obj_t *sb = ui_btn(panel, 170, 40, LV_SYMBOL_SETTINGS "  Settings", NULL); lv_obj_set_style_radius(sb, 20, 0);
   lv_obj_align(sb, LV_ALIGN_TOP_MID, 0, 182); lv_obj_add_event_cb(sb, settings, LV_EVENT_CLICKED, NULL);
   g->hint = ui_label(panel, &lv_font_montserrat_12, C_GREY, 250, hint); lv_obj_align(g->hint, LV_ALIGN_TOP_MID, 0, 232);
-  lv_obj_t *bk = ui_btn(panel, 94, 32, "Back", NULL); lv_obj_align(bk, LV_ALIGN_TOP_MID, 0, 282); lv_obj_add_event_cb(bk, back, LV_EVENT_CLICKED, NULL);   // v47: 94x32 + 6 ext = 106x44 hit, above the rim
+  lv_obj_t *bk = ui_btn(panel, 94, 32, "Back", NULL); lv_obj_align(bk, LV_ALIGN_TOP_MID, 0, 282); lv_obj_add_event_cb(bk, back, LV_EVENT_CLICKED, NULL);   // v49: 94x32 + 6 ext = 106x44 hit, above the rim
 }
 // settings panel of a game: title, list area (caller adds gm_row rows), Done button
 static lv_obj_t *gm_settings_build(lv_obj_t *panel, const char *title, lv_event_cb_t done) {
