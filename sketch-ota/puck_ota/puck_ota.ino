@@ -305,10 +305,10 @@ void setup() {
   pw_boot();   // v19: release the pins the last deep sleep held (backlight etc.)
   Serial.begin(115200);
   rec_reserve_buffers();   // v32: recorder SD write block, before Wi-Fi / LVGL / audio fragment internal RAM (never freed)
+  rec_sd_early_mount();    // v41: back to the v36 position (first thing, before Wi-Fi / display / LVGL): v37 moved it after them and the card then failed its write test
   wn_radio_init();   // v27: bring the Wi-Fi radio up first, before the UI/audio take internal RAM (net task then reuses it)
   I2C_Init(); Backlight_Init(); LCD_Init(); Lvgl_Init();
   boot_splash("Starting...", "");   // v37: something on screen before any slow storage work
-  rec_sd_early_mount();    // v36/v37: SD card before FFat (games hub) - keeps the card on FatFs drive 0; after display init so a slow probe is never a dark screen
   // v37: a freshly flashed puck (merged.bin) has an unformatted internal FAT partition; formatting 3.9 MB takes about a minute and used to
   // happen inside build_ui() (games hub save read) with nothing but a dark screen. Do it here, with a message.
   if (!FFat.begin(false)) { boot_splash("Preparing storage", "First start after flashing.\nThis takes about a minute."); FFat.begin(true); }

@@ -124,20 +124,25 @@ static void kv_row(int i, const char *key) {
 
 // compact row (font 12, 25 px pitch) for the Storage & memory screen: key at the left, value right-aligned
 static void kv_small(int i, const char *key) {
-  int y = 70 + i * 25;
+  int y = 70 + i * 22;   // v41: 22 px pitch (was 25) to leave room for the wrapped SD line
   lv_obj_t *k = ui_label(sub, &lv_font_montserrat_12, C_GREY, 0, key); lv_obj_set_style_text_align(k, LV_TEXT_ALIGN_LEFT, 0); lv_obj_set_pos(k, 62, y + 3);
   sub_val[i] = ui_label(sub, &lv_font_montserrat_12, C_TEXT, 150, ""); lv_label_set_long_mode(sub_val[i], LV_LABEL_LONG_DOT);
   lv_obj_set_style_text_align(sub_val[i], LV_TEXT_ALIGN_RIGHT, 0); lv_obj_set_pos(sub_val[i], 148, y + 3);
-  ui_divider(sub, 236, y + 21);
+  ui_divider(sub, 236, y + 19);
 }
 static void fmt_mb(char *o, size_t n, uint64_t b) { if (b >= 1000000000ULL) snprintf(o, n, "%.1f GB", b / 1e9); else if (b >= 1000000ULL) snprintf(o, n, "%.1f MB", b / 1e6); else snprintf(o, n, "%u KB", (unsigned)(b / 1000)); }
 static const char *rssi_word(int r) { return r > -55 ? "good" : r > -67 ? "ok" : r > -75 ? "weak" : "poor"; }
 static uint64_t mem_fat_tot = 0, mem_fat_free = 0; static uint32_t mem_fat_t = 0;
-static void sd_remount_cb(lv_event_t *e) {   // v33: re-insert/swap the card, then tap; shows the result (e.g. "SD OK (4-bit 20 MHz)", "No SD card")
-  lv_obj_t *l = (lv_obj_t *)lv_event_get_user_data(e); char m[48];
-  ui_set_text(l, "Checking..."); lv_refr_now(NULL);
+static int sd_remount_n = 0;
+static void sd_remount_cb(lv_event_t *e) {   // v33; v41: always shows something - "Mounting...", then the full result on the SD card line (with a try counter)
+  lv_obj_t *l = (lv_obj_t *)lv_event_get_user_data(e); char m[96];
+  ui_set_text(l, "Mounting..."); if (sub_val[8]) ui_set_text(sub_val[8], "Mounting the card, a few seconds..."); lv_refr_now(NULL);
   bool ok = rec_sd_remount(m, sizeof m);
-  ui_set_text(l, ok ? "SD mounted" : !strncmp(m, "Busy", 4) ? "Busy - stop first" : !strncmp(m, "No SD", 5) ? "No SD card" : "SD error");
+  sd_remount_n++;
+  char r[128]; snprintf(r, sizeof r, "[try %d] %s", sd_remount_n, m[0] ? m : "no result");
+  if (sub_val[8]) { ui_set_text(sub_val[8], r); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(ok ? C_TEXT : C_RED), 0); }
+  ui_set_text(l, ok ? "SD mounted" : "Remount SD");
+  lv_refr_now(NULL);
 }
 static lv_obj_t *mk_slider(int y, int lo, int hi, int v) {
   lv_obj_t *s = lv_slider_create(sub);
@@ -259,7 +264,8 @@ static void sub_refresh() {   // 1 Hz live values
         else { char e[48]; rec_sd_fs_text(e, sizeof e); fmt_mb(t, sizeof t, cs); snprintf(b, sizeof b, "%s card, %s", t, e[0] ? e : "size unreadable - check card on a PC"); }   // v35
       }
       else snprintf(b, sizeof b, "%s", rec.sd[0] ? rec.sd : "not checked yet");
-      ui_set_text(sub_val[8], b); }
+      { char d[128]; if (sd_remount_n) snprintf(d, sizeof d, "[try %d] %s", sd_remount_n, b); else snprintf(d, sizeof d, "%s", b);
+        ui_set_text(sub_val[8], d); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(!strncmp(b, "OK", 2) ? C_TEXT : C_RED), 0); } }
     uint32_t hf = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), hl = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     snprintf(b, sizeof b, "%u KB, max %u KB", (unsigned)(hf / 1024), (unsigned)(hl / 1024)); ui_set_text(sub_val[4], b);
     lv_obj_set_style_text_color(sub_val[4], lv_color_hex(hl < 45000 ? C_RED : C_TEXT), 0);   // below ~45 KB a TLS update may not fit
@@ -361,7 +367,10 @@ static void sub_open(int kind) {
       break;
     case SET_STORAGE:
       kv_small(0, "Recordings"); kv_small(1, "Rec. space"); kv_small(2, "Rec. time"); kv_small(3, "Internal FAT");
-      kv_small(4, "Free RAM"); kv_small(5, "RAM since boot"); kv_small(6, "PSRAM"); kv_small(7, "App slot"); kv_small(8, "SD card"); lv_label_set_long_mode(sub_val[8], LV_LABEL_LONG_SCROLL_CIRCULAR);   // v35: full error text (stage + errno) scrolls
+      kv_small(4, "Free RAM"); kv_small(5, "RAM since boot"); kv_small(6, "PSRAM"); kv_small(7, "App slot");
+      // v41: the SD card detail (step, errno, esp_err) gets its own wrapped lines under the rows instead of a scrolling value that overprinted itself
+      sub_val[8] = ui_label(sub, &lv_font_montserrat_12, C_TEXT, 216, ""); lv_label_set_long_mode(sub_val[8], LV_LABEL_LONG_WRAP);
+      lv_obj_set_style_text_align(sub_val[8], LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(sub_val[8], LV_ALIGN_TOP_MID, 0, 70 + 8 * 22 + 4);
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 130, 30, "Remount SD", &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 297); lv_obj_add_event_cb(t, sd_remount_cb, LV_EVENT_CLICKED, l); }   // v33
       break;
     case SET_WIFI:
