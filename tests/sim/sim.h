@@ -1,4 +1,4 @@
-// Host simulator for puck screens (v44): real LVGL 8.4 from the repo checkout, a 360x360 framebuffer, a fake clock and pointer.
+// Host simulator for puck screens (v45): real LVGL 8.4 from the repo checkout, a 360x360 framebuffer, a fake clock and pointer.
 // Every screen a sim visits is run through ui_safe_tap_check() (the edge-tap rule, sketch-ota/puck_ota/ui_safe_tap.h).
 #pragma once
 #include <unistd.h>

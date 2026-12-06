@@ -80,7 +80,7 @@ def i_trophy(sz=16):
     c.poly([(4 * s, 2 * s), (12 * s, 2 * s), (11 * s, 8 * s), (5 * s, 8 * s)], YEL, INK, max(.8, s)); c.rect(7 * s, 8 * s, 9 * s, 12 * s, YEL_D, INK, max(.7, s)); c.rect(4.5 * s, 12 * s, 11.5 * s, 15 * s, YEL_D, INK, max(.8, s), s)
     c.arc(1 * s, 3 * s, 6 * s, 8 * s, 90, 270, INK, max(.8, s)); c.arc(10 * s, 3 * s, 15 * s, 8 * s, 270, 90, INK, max(.8, s)); return c.done()
 
-# v44: event + storage icons
+# v45: event + storage icons
 def i_heat(sz=18):
     c = _c(sz); s = sz / 18
     c.rect(6.5 * s, 1.5 * s, 11.5 * s, 12 * s, WHITE, INK, max(.8, s), 2.5 * s); c.ell(4.5 * s, 9.5 * s, 13.5 * s, 17.5 * s, RED, INK, max(.8, s)); c.rect(8 * s, 5 * s, 10 * s, 12 * s, RED, None, 0)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Host simulator (v44). Usage: tests/sim/run.sh <sim> [mode] [args]   e.g.  tests/sim/run.sh lemon check
+# Host simulator (v45). Usage: tests/sim/run.sh <sim> [mode] [args]   e.g.  tests/sim/run.sh lemon check
 #   sims: lemon (check | shots | soak | fuzz [seed] | migrate1 | migrate2), apps (edge-tap report for the other games)
 # Builds LVGL 8.4 from the repo checkout (repo/examples/Arduino-V3.2.0/libraries/lvgl, override with LVGL=...) once into tests/sim/work/.
 set -e

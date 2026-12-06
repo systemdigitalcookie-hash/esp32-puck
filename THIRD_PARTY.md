@@ -10,7 +10,7 @@
   no art, text or audio from that repository is included (its artwork is AI-generated and its credits file still lists distribution-rights confirmation as open).
   License: MIT, notice reproduced below and in the header of `lemon_logic.h`.
   The v42 additions (Stadium place, four stand tiers and their prices, the $1,500 goal, hourly sales, best profit, the extra news items and the v1 save migration)
-  are ours, not upstream. The v44 additions are ours too: perishable stock (lemon age batches, ants in the sugar), storage capacity, the six
+  are ours, not upstream. The v45 additions are ours too: perishable stock (lemon age batches, ants in the sugar), storage capacity, the six
   customer types and their price / recipe preferences, weather-dependent taste and complaints, reputation, the events (heatwave, rival stand, health
   inspector, festival), recipe presets, restock-to-target and repeat-order helpers, the LMN3 save and its migrations. Some quality-of-life ideas
   (forecast-based planning, recipe feedback reasons, restocking only what is needed) were inspired by reviews of Lemonade Tycoon 2; only the ideas
@@ -42,7 +42,7 @@
 
 # Original artwork (not third party)
 
-- Lemonade Stand v2 sprites (`sketch-ota/puck_ota/lemon_sprites.h`, sources in `art/lemon/*.png`): original pixel art (including the v44 complaint bubbles and event / storage icons) drawn in code by
+- Lemonade Stand v2 sprites (`sketch-ota/puck_ota/lemon_sprites.h`, sources in `art/lemon/*.png`): original pixel art (including the v45 complaint bubbles and event / storage icons) drawn in code by
   `tools_lemon_sprites.py` + `tools_lemon_art/*.py` for this project; nothing is traced or copied from any game. The only outside input is the
   Montserrat font (SIL Open Font License 1.1, the same family LVGL ships), used at build time to letter the shop signs ("LEMONADE", "LEMON").
   `tools_png2lvgl4.py` converts PNGs to LVGL 4-bit indexed C arrays.

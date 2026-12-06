@@ -6,7 +6,7 @@
 - Never print or commit secrets.h; headset_img.h / melody_img.h are personal gitignored assets that must exist on the build box (HAVE_HEADSET).
 - Tests: `gcc -O2 tests/xq_test.c && ./a.out`, same for tests/pk_test.c. Icons: `python3 tools_icons.py` -> games_icons.h.
 - Lemonade Stand art (v42+): `python3 tools_lemon_sprites.py` redraws `art/lemon/*.png` and writes `sketch-ota/puck_ota/lemon_sprites.h` (4-bit indexed, ~175 KB flash;
-  set LEMON_ART_FONT if Montserrat is elsewhere). Rules + balance test: `gcc -O2 tests/lemon_test.c -lm && ./a.out` (save magic LMN3 since v44; LMN2/LMN1 files migrate with backups
+  set LEMON_ART_FONT if Montserrat is elsewhere). Rules + balance test: `gcc -O2 tests/lemon_test.c -lm && ./a.out` (save magic LMN3 since v45; LMN2/LMN1 files migrate with backups
   /games/lemon_v2.bak / lemon_v1.bak; `./a.out <seed> <balanced|cheap|premium|overstock|lazy>` prints one run day by day).
   Lemon sims: `tests/sim/run.sh lemon check|shots|soak|fuzz <seed>|migrate1|migrate2`; renders: `python3 tests/sim/sheet.py tests/sim/work/out <sheet.png> [--hit]`.
 - REQUIRED before every release that adds or changes a screen, game or feature: the edge-tap check. The round CST816 panel is unreliable near the rim,

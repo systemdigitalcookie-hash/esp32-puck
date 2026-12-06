@@ -1,11 +1,11 @@
-// Lemonade Stand for the puck Games list (v31, art + progression rebuilt in v42, game rules + touch layout reworked in v44). Header-only, UI prefix lu_;
+// Lemonade Stand for the puck Games list (v31, art + progression rebuilt in v42, game rules + touch layout reworked in v45). Header-only, UI prefix lu_;
 // the rules live in lemon_logic.h (PC-tested, tests/lemon_test.c; started as a port of Gamez0/lemonade-tycoon, MIT, see the notice there).
 // All art is original: sprites drawn in tools_lemon_art/, converted by tools_png2lvgl4.py into lemon_sprites.h (LV_IMG_CF_INDEXED_4BIT, flash).
 // API: lemon_open(parent, on_exit), lemon_close(), lemon_running(). Progress persists in FAT /games/lemon.dat (magic LMN3; LMN1 / LMN2 files migrate).
 // Daily loop: Morning (forecast + event, Shop, Recipe, Restock, Upgrades / Places) -> Open stand (100 ms ticks, x1 / x4 / Skip) -> Results -> next day.
 // Day scene: sky + backdrop + ground + stand + gear + staff are baked into one RGB565 lv_canvas in PSRAM (360x360, 259 KB) at the start of each
 // day period; only customers, bubbles, the day ring and the HUD are live objects. Without PSRAM it falls back to lv_img objects.
-// v44 round-screen rule (ui_safe_tap.h): every tappable hit area sits inside the 150 px safe circle and is >= 44x44; tests/sim checks every screen.
+// v45 round-screen rule (ui_safe_tap.h): every tappable hit area sits inside the 150 px safe circle and is >= 44x44; tests/sim checks every screen.
 #pragma once
 #include "games_common.h"
 #include "ui_safe_tap.h"
@@ -54,7 +54,7 @@ static void lu_money(char *b, size_t n, int32_t c) {
   else snprintf(b, n, "%s$%d.%02d", neg ? "-" : "", (int)(c / 100), (int)(c % 100));
 }
 static void lu_save() { lu_s.magic = LM_MAGIC3; gm_save("/games/lemon.dat", &lu_s, sizeof lu_s); }
-// v44: LMN3. Older files (LMN1 v31..v41, LMN2 v42..v43) are copied to /games/lemon_v1.bak / lemon_v2.bak, migrated and rewritten.
+// v45: LMN3. Older files (LMN1 v31..v41, LMN2 v42..v43) are copied to /games/lemon_v1.bak / lemon_v2.bak, migrated and rewritten.
 static bool lu_read_save(LmSave *out, bool migrate) {
   static LmSave t; static LmSaveV2 o2; static LmSaveV1 o1;
   if (gm_load("/games/lemon.dat", &t, sizeof t) && t.magic == LM_MAGIC3 && t.day >= 1 && t.day < 9999) { *out = t; return true; }
@@ -81,7 +81,7 @@ static void lemon_hub_text(char *out, size_t n) {
   if (lu_read_save(&t, false)) { lu_money(m, sizeof m, (int32_t)t.cash); snprintf(out, n, "Day %d - %s - %s%s", t.day, m, LM_TIER_NAME[t.up[LM_STAND] & 3], t.won ? " - goal reached" : ""); }
   else snprintf(out, n, "Grow a cart into a lemon empire");
 }
-// v44: every button gets a >= 44x44 hit area (ext click pad only where the art is smaller)
+// v45: every button gets a >= 44x44 hit area (ext click pad only where the art is smaller)
 static void lu_hit(lv_obj_t *b, int w, int h) { int m = w < h ? w : h; lv_obj_set_ext_click_area(b, m >= UI_MIN_HIT ? 0 : (UI_MIN_HIT - m + 1) / 2); }
 static lv_obj_t *lu_btn(lv_obj_t *p, int x, int y, int w, int h, const char *t, lv_obj_t **lbl, lv_event_cb_t cb, int arg) {
   lv_obj_t *b = ui_btn(p, w, h, t, lbl); lv_obj_set_pos(b, x, y); lu_hit(b, w, h);
@@ -425,7 +425,7 @@ static void lu_bake(int per) {
 }
 
 // ---------- customers ----------
-static int lu_ptype(int id, int profile) { (void)id; return profile < 6 ? profile : 0; }   // v44: the logic's customer type is the sprite
+static int lu_ptype(int id, int profile) { (void)id; return profile < 6 ? profile : 0; }   // v45: the logic's customer type is the sprite
 static int lu_qx(int slot) { int t = lu_d.g.up[LM_STAND] & 3; return LU_X0[t] + LSP_TIER[t]->header.w / 2 - 15 + (slot > 7 ? 7 : slot) * 27 + (slot > 7 ? (slot % 2) * 6 : 0); }
 static void lu_fig_place(LuFig *f) {
   lv_obj_set_pos(f->c, f->x, f->y); lv_obj_set_pos(f->sh, f->x + 4, f->y + 44);
@@ -445,7 +445,7 @@ static void lu_fig_free(LuFig *f) { f->mode = 0; lu_hide(f->c, true); lu_hide(f-
 static void lu_figs_clear() { for (int i = 0; i < LU_FIGS; i++) if (lu_fig[i].mode) lu_fig_free(&lu_fig[i]); }
 static void lu_react(LuFig *f, const LmEvent *e) {
   int b = -1;
-  const lv_img_dsc_t *src = NULL;   // v44: a disliked cup shows why (weak / warm / sour / sweet / icy); rival shows the arrow
+  const lv_img_dsc_t *src = NULL;   // v45: a disliked cup shows why (weak / warm / sour / sweet / icy); rival shows the arrow
   if (e->kind == LM_K_BOUGHT) { b = e->sat == 100 ? ((e->id & 1) ? 1 : 0) : 5; if (b == 5 && e->complaint < 5) src = LSP_BUBC[e->complaint]; }
   else if (e->kind == LM_K_PRICE) b = 2; else if (e->kind == LM_K_SOLDOUT) b = 3; else if (e->kind == LM_K_ABANDONED) b = 4; else if (e->kind == LM_K_RIVAL) src = &lsp_b_rival;
   if (!src && b >= 0) src = LSP_BUB[b];
@@ -612,7 +612,7 @@ void lemon_close(void) {
   if (lemon_root) { lv_obj_t *r = lemon_root; lemon_root = NULL; lv_obj_del(r); }
   lu_cv_free(); lu_exit_cb = NULL;
 }
-// ---------- build (v44 layout: all hit areas inside the 150 px safe circle, >= 44x44) ----------
+// ---------- build (v45 layout: all hit areas inside the 150 px safe circle, >= 44x44) ----------
 static lv_obj_t *lu_circbtn(lv_obj_t *p, int cx, int cy, int d, lv_event_cb_t cb, int arg) {
   lv_obj_t *b = lv_obj_create(p); lv_obj_remove_style_all(b); lv_obj_set_size(b, d, d); lv_obj_set_pos(b, cx - d / 2, cy - d / 2);
   lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0); lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(b, lv_color_hex(C_SURF), 0);
@@ -762,7 +762,7 @@ static void lu_build_day(lv_obj_t *d) {
   { lv_obj_t *s = lu_flex(d, 0x28261F, 190, 10, 4); lv_obj_align(s, LV_ALIGN_TOP_MID, 0, 289);
     static const lv_img_dsc_t *si[4] = {&lsp_i_lemon, &lsp_i_sugar, &lsp_i_ice, &lsp_i_cup};
     for (int i = 0; i < 4; i++) { lu_img(s, si[i], 0, 0); lu_st_l[i] = lu_lbl(s, &lv_font_montserrat_12, 0xFFFFFF, "0"); if (i < 3) lv_obj_set_style_pad_right(lu_st_l[i], 6, 0); } }
-  // v44: x1 / Skip moved from the bottom rim (y 318) up beside the cash pill, inside the safe circle
+  // v45: x1 / Skip moved from the bottom rim (y 318) up beside the cash pill, inside the safe circle
   { lv_obj_t *b1 = lu_btn(d, 74, 100, 52, 32, "x1", &lu_speed_l, lu_speed_cb, 0); lv_obj_set_style_radius(b1, 16, 0); lv_obj_set_style_bg_opa(b1, 230, 0);
     lv_obj_t *b2 = lu_btn(d, 234, 100, 52, 32, "Skip", NULL, lu_skip_cb, 0); lv_obj_set_style_radius(b2, 16, 0); lv_obj_set_style_bg_opa(b2, 230, 0); }
   lu_pull_setup(&lu_pull_d, d);

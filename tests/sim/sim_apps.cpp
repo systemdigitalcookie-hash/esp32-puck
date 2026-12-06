@@ -1,5 +1,5 @@
-// Edge-tap report for the other games (v44): opens the Games hub and each game, checks the start screen and the first in-game screen.
-// Report only: these apps are not changed in v44 (exit code is always 0 unless something crashes).
+// Edge-tap report for the other games (v45): opens the Games hub and each game, checks the start screen and the first in-game screen.
+// Report only: these apps are not changed in v45 (exit code is always 0 unless something crashes).
 #include "sim.h"
 #include "sim_rtos.h"
 #include "games_hub.h"

@@ -4,7 +4,7 @@
 #include "../sketch-ota/puck_ota/lemon_logic.h"
 static int bad = 0;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); bad++; } } while (0)
-// test players (v44): one decision core, several strategies
+// test players (v45): one decision core, several strategies
 enum { ST_BALANCED = 0, ST_CHEAP, ST_PREMIUM, ST_OVERSTOCK, ST_LAZY, ST_N };
 static const char *ST_NAME[ST_N] = {"balanced", "cheap volume", "premium", "overstock 3x", "lazy (fixed)"};
 static void tune(LmSave *g, int st) {   // best recipe for tomorrow's forecast at the place we open, minus a little ingredient cost

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Lemonade Stand v2 sprites (v42; v44 adds feedback bubbles and event icons): draws the original art in tools_lemon_art/ -> art/lemon/*.png -> sketch-ota/puck_ota/lemon_sprites.h
+# Lemonade Stand v2 sprites (v42; v45 adds feedback bubbles and event icons): draws the original art in tools_lemon_art/ -> art/lemon/*.png -> sketch-ota/puck_ota/lemon_sprites.h
 # (LV_IMG_CF_INDEXED_4BIT via tools_png2lvgl4.py). Run: python3 tools_lemon_sprites.py
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, 'tools_lemon_art')); sys.path.insert(0, HERE); sys.path.insert(0, HERE)
@@ -48,7 +48,7 @@ tab = ['\n// ---- tables ----',
        'static const lv_img_dsc_t *const LSP_LOC[4] = {&lsp_loc0, &lsp_loc1, &lsp_loc2, &lsp_loc3};',
        'static const lv_img_dsc_t *const LSP_TIERF[4] = {&lsp_tierf0, &lsp_tierf1, &lsp_tierf2, &lsp_tierf3};',
        'static const lv_img_dsc_t *const LSP_BUB[6] = {&lsp_b_buy, &lsp_b_love, &lsp_b_price, &lsp_b_out, &lsp_b_gone, &lsp_b_meh};   // bought, loved, too pricey, sold out, gave up, did not like it',
-       '// v44: why they did not like it (index = LM_C_*: weak, warm, sour, sweet, icy) + went to the rival',
+       '// v45: why they did not like it (index = LM_C_*: weak, warm, sour, sweet, icy) + went to the rival',
        'static const lv_img_dsc_t *const LSP_BUBC[5] = {&lsp_b_weak, &lsp_b_warm, &lsp_b_sour, &lsp_b_sweet, &lsp_b_icy};',
        'static const lv_img_dsc_t *const LSP_EV[5] = {NULL, &lsp_i_heat18, &lsp_i_rival18, &lsp_i_inspect18, &lsp_i_fest18};',
        '// customers: kid, jogger, office, granny, tourist, fan x {walk A, walk B, stand, sip}; 30x48, feet at y 47, facing left',

@@ -1,4 +1,4 @@
-// Edge-tap rule for the round 360x360 puck (v44). REQUIRED pre-release check for every new screen / game (see AGENTS.md).
+// Edge-tap rule for the round 360x360 puck (v45). REQUIRED pre-release check for every new screen / game (see AGENTS.md).
 //
 // The CST816 is unreliable near the rim of the round panel, so every tappable control must have
 //   1. its whole hit area (object box + ext_click_area, clipped to what is visible) inside a circle of UI_SAFE_R px around (180,180)

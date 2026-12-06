@@ -7,7 +7,7 @@
 // Our own additions (not upstream):
 //   v42: a 4th place (Stadium), news headlines, stand tiers with a footfall bonus and new prices, a $1,500 goal, hourly sales buckets,
 //        best-day profit and the LMN2 save format.
-//   v44: six customer types with their own price sensitivity and taste (replacing the eleven upstream groups), weather-dependent
+//   v45: six customer types with their own price sensitivity and taste (replacing the eleven upstream groups), weather-dependent
 //        recipe preferences, a reputation that carries across days and places, random events (heatwave, rival stand, health
 //        inspector, festival), stock pressure (lemons spoil after 3 days, ants in the sugar, shared storage by stand tier),
 //        new ingredient prices, restock / repeat-order helpers and the LMN3 save format (LMN1 and LMN2 files are migrated).
@@ -51,14 +51,14 @@ enum { LM_EV_NONE = 0, LM_EV_HEAT, LM_EV_RIVAL, LM_EV_INSPECT, LM_EV_FEST, LM_NE
 #define LM_HOURS 12             // results screen: sales per twelfth of the day
 #define LM_MAXQ 24
 #define LM_WALK_TICKS 22
-#define LM_LEMON_DAYS 3         // v44: lemons are thrown out at the end of their 3rd day
+#define LM_LEMON_DAYS 3         // v45: lemons are thrown out at the end of their 3rd day
 
 static const char *LM_ITEM_NAME[LM_NITEMS] = {"Lemons", "Sugar", "Ice", "Cups"};
-// v44 prices: ingredients cost enough that waste hurts (about 25c of stock per cup at the classic recipe)
+// v45 prices: ingredients cost enough that waste hurts (about 25c of stock per cup at the classic recipe)
 static const uint16_t LM_PACK_QTY[LM_NITEMS][3] = {{12, 30, 60}, {10, 25, 50}, {50, 150, 400}, {50, 150, 300}};
 static const uint16_t LM_PACK_PRICE[LM_NITEMS][3] = {{300, 720, 1380}, {100, 240, 460}, {100, 270, 640}, {250, 690, 1290}};
 static const uint8_t LM_PITCHER_CUPS[8] = {10, 11, 12, 14, 16, 20, 25, 33};
-// storage (v44): lemons and sugar take 1 slot each, cups 1 slot per 5; ice lives in the cooler and does not count
+// storage (v45): lemons and sugar take 1 slot each, cups 1 slot per 5; ice lives in the cooler and does not count
 static const uint16_t LM_STORE_CAP[4] = {110, 180, 270, 400};   // Cart, Stand, Kiosk, Booth
 static inline int lm_slots5(int item, int qty) { return item == LM_ICE ? 0 : item == LM_CUP ? qty : qty * 5; }   // fifths of a slot
 
@@ -73,7 +73,7 @@ static const LmLoc LM_LOC[LM_NLOC] = {
   {"Downtown", 800, 400, 1.5f, 1.25f, 12, 3, 7, 14000, 0.62f, 65},
   {"Stadium", 1500, 700, 1.9f, 1.15f, 14, 3, 12, 28000, 0.65f, 40},
 };
-// v44: six customer types (the sprites): preferred / max price, patience, taste offsets and how hard price and recipe hit them
+// v45: six customer types (the sprites): preferred / max price, patience, taste offsets and how hard price and recipe hit them
 typedef struct { const char *name; uint16_t pref, max; uint8_t patience; int8_t sweet, ice; uint8_t elastic, picky; } LmType;
 static const LmType LM_TYPE[LM_NTYPE] = {
   {"Kid", 95, 175, 45, 1, 0, 150, 70},          // sweet tooth, pocket money
@@ -116,7 +116,7 @@ typedef struct {
   uint8_t fc_label[3], fc_temp[3];            // forecast for morning / noon / evening
   float sat[LM_NLOC], pop[LM_NLOC];
   int32_t best_profit;                        // v42: best single-day profit (cents)
-  // v44 (LMN3)
+  // v45 (LMN3)
   uint16_t lem_b[LM_LEMON_DAYS];              // lemons by age: [0] bought today ... [2] last day before the bin
   uint16_t w_lem, w_sug;                      // last night's waste (spoiled lemons, sugar lost to ants) for the morning line
   float rep;                                  // reputation 0..1, follows you between days and places
@@ -125,7 +125,7 @@ typedef struct {
   uint8_t last_pk[LM_NITEMS][3], cur_pk[LM_NITEMS][3];   // packs bought yesterday / today ("same as yesterday")
   uint8_t ev_res, pad[3];                     // last event result (1 award, 2 fine, 3 rained off) for the morning line
 } LmSave;
-#define LM_MAGIC3 0x4C4D4E33u   // "LMN3" (v44+)
+#define LM_MAGIC3 0x4C4D4E33u   // "LMN3" (v45+)
 #define LM_MAGIC2 0x4C4D4E32u   // "LMN2" (v42, v43)
 #define LM_MAGIC1 0x4C4D4E31u   // "LMN1" (v31..v41)
 typedef struct {   // exact v31..v41 layout
@@ -143,7 +143,7 @@ typedef struct {
   uint32_t revenue, cost, rent, move, wages, ads, sat_total, melted;
   uint16_t complaints[LM_NCOMPLAINT];
   uint16_t hour[LM_HOURS];                    // cups sold per twelfth of the day (by visitor order)
-  uint16_t spoiled, ants;                     // v44: lemons thrown out / sugar lost tonight
+  uint16_t spoiled, ants;                     // v45: lemons thrown out / sugar lost tonight
   uint32_t waste;                             // value of that waste (cents), counted in profit
   int32_t fine;                               // inspector: >0 fine, <0 award (cents)
   uint8_t ev, inspect, rained_off, pad;       // inspect: 1 spotless, 2 ok, 3 failed
@@ -240,7 +240,7 @@ static int lm_expected_customers(const LmSave *g) {
 static const char *LM_COMPLAINT[LM_NCOMPLAINT] = {"too weak", "too warm", "too sour", "too sweet", "too icy"};
 static const char *LM_COMPLAINT_FIX[LM_NCOMPLAINT] = {"more lemons + sugar", "add ice", "add sugar", "less sugar", "less ice"};
 static int lm_avg_forecast_temp(const LmSave *g) { return (g->fc_temp[0] + g->fc_temp[1] + g->fc_temp[2] + 1) / 3; }
-// ---------------- recipe taste (v44: per customer type and temperature) ----------------
+// ---------------- recipe taste (v45: per customer type and temperature) ----------------
 typedef struct { int score; uint8_t pref_ice, ncomp, comp[3]; } LmTaste;
 static int lm_ice_want(int temp, int type) { int w = (int)ceil((temp - 20) / 4.0); if (w < 0) w = 0; w += LM_TYPE[type].ice; return LM_CLAMP(w, 0, 7); }
 static int lm_sweet_want(int temp, int type) { return LM_TYPE[type].sweet + (temp < 20 ? 1 : 0); }   // cold days: sweeter
@@ -288,7 +288,7 @@ static uint32_t lm_min_cost(int item, int need, int room) {
   return best;
 }
 static int lm_pitchers_for(int cups, const uint8_t *r) { int pc = lm_cups_per_pitcher(r); return (cups + pc - 1) / pc; }
-// QoL (v44): buy just enough for `cups` with the current recipe (smallest packs that cover the gap). Returns cents spent.
+// QoL (v45): buy just enough for `cups` with the current recipe (smallest packs that cover the gap). Returns cents spent.
 static uint32_t lm_restock(LmSave *g, int cups) {
   uint32_t c0 = g->cash; int np = lm_pitchers_for(cups, g->recipe);
   int need[LM_NITEMS] = {np * g->recipe[0], np * g->recipe[1], cups * g->recipe[2], cups};
