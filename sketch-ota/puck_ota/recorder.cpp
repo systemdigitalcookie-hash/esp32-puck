@@ -176,9 +176,11 @@ static const char *sd_stage = "";
 // 8 KB write + read-back through an internal, 4-byte-aligned DMA buffer (never PSRAM)
 static bool sd_selftest(int *err) {
   // v32: use the reserved write block (no extra 8 KB DMA allocation) unless a recording is using it right now
-  bool own = !wblk || rec_writer_alive; uint32_t TN = own ? 8192 : (wblk_sz < 8192 ? wblk_sz : 8192);
-  uint8_t *b = own ? (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) : wblk;
-  if (!b && own) b = (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_SPIRAM);
+  // v36: back to the v29 behaviour - its own 8 KB internal DMA buffer. Only if that fails, borrow the reserved write block, and only when
+  // it is internal DMA RAM (never PSRAM) and no recording is using it.
+  uint32_t TN = 8192; bool own = true;
+  uint8_t *b = (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!b && wblk && !wblk_ps && !rec_writer_alive) { b = wblk; own = false; TN = wblk_sz < 8192 ? wblk_sz : 8192; }
   if (!b) { *err = ENOMEM; sd_stage = "buffer"; return false; }
   for (uint32_t i = 0; i < TN; i++) b[i] = (uint8_t)(i * 7 + 3);
   bool ok = false; errno = 0;
@@ -456,8 +458,20 @@ static bool mic_open(char *err, size_t en) {
   return false;
 }
 
+// v36: mount the SD card FIRST THING at boot (from setup, before Wi-Fi, the UI and the games hub).
+// Regression since v31: building the games hub calls lemon_hub_text() -> gm_load() -> FFat.begin(), which ran BEFORE rec_init(). Internal
+// flash then took FatFs drive "0:" and the SD card became drive "1:". Arduino's SD_MMC.totalBytes()/usedBytes() hard-code drive "0:", so
+// every SD size / free-space figure was really internal flash's (4 MB) or 0, which broke "Rec. space", the free-space check before a
+// recording and the Files page's SD check. v35 reads the card's own drive (sd_space); v36 also restores the v29 mount order.
+void rec_sd_early_mount() {
+  if (sd_ok) return;
+  sd_ok = sd_mount_try();
+  Serial.printf("[sd] early mount: %s\n", rec.sd);
+}
 bool rec_init() {
+  char keep_sd[sizeof rec.sd]; memcpy(keep_sd, rec.sd, sizeof keep_sd);   // v36: keep the early-mount result
   memset((void *)&rec, 0, sizeof rec);
+  memcpy(rec.sd, keep_sd, sizeof keep_sd);
   strcpy(rec.mic, "mic: not tested");
   i2c_scan();
   ring = (uint8_t *)heap_caps_malloc(RING_SZ, MALLOC_CAP_SPIRAM);

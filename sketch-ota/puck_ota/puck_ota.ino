@@ -294,6 +294,7 @@ void setup() {
   pw_boot();   // v19: release the pins the last deep sleep held (backlight etc.)
   Serial.begin(115200);
   rec_reserve_buffers();   // v32: recorder SD write block, before Wi-Fi / LVGL / audio fragment internal RAM (never freed)
+  rec_sd_early_mount();    // v36: SD card before FFat (games hub) and Wi-Fi - the v29 order; see recorder.cpp
   wn_radio_init();   // v27: bring the Wi-Fi radio up first, before the UI/audio take internal RAM (net task then reuses it)
   I2C_Init(); Backlight_Init(); LCD_Init(); Lvgl_Init();
   pinMode(9, OUTPUT); digitalWrite(9, LOW);           // speaker amp off
