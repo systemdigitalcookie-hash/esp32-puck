@@ -189,6 +189,7 @@ static void wf_status() {
   if (on) snprintf(b, sizeof b, "%s  |  %d dBm", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
   else if (!wn_radio_ok || (wn_scan_gen && wn_scan_rc <= 0 && wn_scan_state != WN_BUSY)) wn_diag(b, sizeof b);   // v27: show why the list is empty
   else if (wn_wm_on()) snprintf(b, sizeof b, "Pick below, or join Puck-Setup on a phone");
+  else if (wn_boot_info[0]) snprintf(b, sizeof b, "%s", wn_boot_info);   // v29: why the saved network did not connect
   else snprintf(b, sizeof b, "Pick a network below");
   lv_label_set_text(wf_info, b);
 }

@@ -100,6 +100,9 @@ static int ota_once() {
 }
 static void ota_run() {
   ota_active = true;
+  if (wn_wm) wn_portal_end("update");   // v29: setup portal (WebServer + DNS) is not needed once an update runs
+  if (music_active()) { Serial.println("[ota] pausing music"); music_pause(); }   // v29: frees the audio task stack + buffers (~45 KB internal) before TLS
+  { char hp[40]; ota_heap(hp, sizeof hp); Serial.printf("[ota] before TLS: %s, 8-bit largest %uK\n", hp, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024)); }
   wifi_ps_type_t ps = WiFi.getSleep(); WiFi.setSleep(false);   // power save makes long downloads stall
   int res = 2;
   for (int a = 1; a <= 3 && res == 2; a++) {

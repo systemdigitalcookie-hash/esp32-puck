@@ -268,7 +268,7 @@ static void nu_service() {
     if ((int32_t)(nu_next_global - now) > 0) return;
     if (g_bat.ok && g_bat.present && !g_bat.charging && g_bat.pct < 15) return;   // keep the last charge for recording
   }
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 45000) { snprintf(nu_msg, sizeof nu_msg, "low memory, retrying"); nu_next_global = now + 20000; return; }
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 12000) { snprintf(nu_msg, sizeof nu_msg, "low memory, retrying"); nu_next_global = now + 20000; return; }   // v29: TLS buffers live in PSRAM now (tls_mem.cpp); this only guards sockets/stack
   for (int i = 0; i < nu_qn; i++) {
     NuFail *f = nu_fail_of(nu_q[i], false);
     if (!force && f && f->n && (int32_t)(f->next - now) > 0) continue;

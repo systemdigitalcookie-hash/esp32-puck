@@ -29,6 +29,8 @@ static bool wn_time_cfg = false;
 static volatile bool wn_radio_ok = false, wn_ap_ok = false;
 static volatile int wn_radio_err = 0, wn_scan_rc = 0;
 static uint32_t wn_ram0_k = 0;
+static char wn_boot_info[40] = "";   // v29: how the last auto-connect went, e.g. "Auto: 2 saved, tried 1, err 15" (shown in Settings > Wi-Fi when offline)
+static volatile bool wn_kick = false; // v29: retry the saved networks right now (portal just closed)
 static void wn_diag(char *o, size_t n) {   // short enough for one 240 px line, e.g. "Radio ok | scan 0 | AP | RAM 52/30K"
   char r[12]; if (wn_radio_ok) snprintf(r, sizeof r, "ok"); else snprintf(r, sizeof r, "ERR %d", wn_radio_err);
   snprintf(o, n, "Radio %s | scan %d%s | RAM %u/%uK", r, wn_scan_rc, wn_ap_ok ? " | AP" : "",
@@ -85,8 +87,14 @@ static void wn_remember(const char *ssid, const char *pass) {
   int at = -1; for (int i = 0; i < wn_nsaved; i++) if (!strcmp(wn_saved[i].ssid, ssid)) at = i;
   if (at < 0) at = wn_nsaved < WN_MAX ? wn_nsaved++ : WN_MAX - 1;
   for (int i = at; i > 0; i--) wn_saved[i] = wn_saved[i - 1];
-  wn_saved[0] = n; wn_save_locked(); wn_unlock();
-  Serial.printf("[wifi] saved \"%s\" (%d known)\n", ssid, wn_nsaved);
+  wn_saved[0] = n; wn_save_locked();
+  bool ok = false;   // v29: read it back; NVS write errors used to be silent (then the puck forgot the network at the next boot)
+  for (int t = 0; t < 2 && !ok; t++) {
+    Preferences q; if (q.begin("wifi", true)) { ok = q.getInt("n", -1) == wn_nsaved && q.getString("s0", "") == String(ssid); q.end(); }
+    if (!ok && t == 0) wn_save_locked();
+  }
+  wn_unlock();
+  Serial.printf("[wifi] saved \"%s\" (%d known) %s\n", ssid, wn_nsaved, ok ? "verified" : "SAVE FAILED");
 }
 static bool wn_known(const char *ssid, char *pass_out) {
   bool f = false; wn_lock();
@@ -157,16 +165,33 @@ static int wn_do_scan() {   // blocking, on the net task; dedupe by SSID (strong
   Serial.printf("[wifi] scan: %d networks (rc %d)\n", k, n);
   return n < 0 ? -1 : k;
 }
-// strongest saved network that is in range
-static bool wn_auto_connect() {
+// v29: connect to a saved network. The scan is only a hint (strongest known network first); if it fails or sees none of ours the saved
+// networks are still tried blind, most recently used first, so one bad boot-time scan can no longer leave the puck offline.
+static bool wn_auto_connect(int rounds = 1) {
   if (!wn_nsaved) return false;
+  if (WiFi.status() == WL_CONNECTED) return true;
   WiFi.mode(WIFI_STA);
-  if (wn_do_scan() <= 0) return false;
-  wn_scan_gen++;
-  for (int i = 0; i < wn_nscan; i++) {
-    char pw[65];
-    if (wn_known(wn_scan[i].ssid, pw) && wn_try(wn_scan[i].ssid, pw, 12000)) { wn_remember(wn_scan[i].ssid, pw); return true; }
+  int tried = 0, lastr = 0, srcn = -9;
+  for (int rd = 0; rd < rounds; rd++) {
+    srcn = wn_do_scan(); if (srcn >= 0) wn_scan_gen++;
+    WnNet cand[WN_MAX]; bool seen[WN_MAX]; int nc = 0;
+    wn_lock();
+    for (int i = 0; srcn > 0 && i < wn_nscan && nc < WN_MAX; i++)   // in range, strongest first
+      for (int j = 0; j < wn_nsaved; j++) if (!strcmp(wn_saved[j].ssid, wn_scan[i].ssid)) { cand[nc] = wn_saved[j]; seen[nc++] = true; break; }
+    for (int j = 0; j < wn_nsaved && nc < WN_MAX; j++) {            // then the rest (hidden / missed by the scan)
+      bool dup = false; for (int k = 0; k < nc; k++) if (!strcmp(cand[k].ssid, wn_saved[j].ssid)) dup = true;
+      if (!dup) { cand[nc] = wn_saved[j]; seen[nc++] = false; }
+    }
+    wn_unlock();
+    for (int i = 0; i < nc; i++) {
+      tried++;
+      if (wn_try(cand[i].ssid, cand[i].pass, seen[i] ? 12000 : 8000)) { wn_remember(cand[i].ssid, cand[i].pass); snprintf(wn_boot_info, sizeof wn_boot_info, "Auto: joined (try %d)", tried); return true; }
+      lastr = wn_disc_reason;
+    }
+    if (rd + 1 < rounds) delay(1500);
   }
+  snprintf(wn_boot_info, sizeof wn_boot_info, "Auto: %d saved, scan %d, err %d", wn_nsaved, srcn, lastr);
+  Serial.printf("[wifi] auto-connect failed: %s (tried %d)\n", wn_boot_info, tried);
   return false;
 }
 // import the network the Wi-Fi driver already remembers (e.g. set via the old WiFiManager portal)
@@ -192,6 +217,7 @@ static void wn_portal_end(const char *why) {
   wn_wm->stopConfigPortal(); delete wn_wm; wn_wm = NULL; wn_ap_ok = false;
   WiFi.mode(WIFI_STA);
   Serial.printf("[wifi] portal closed (%s)\n", why);
+  if (wn_nsaved && WiFi.status() != WL_CONNECTED && !wn_req_conn) wn_kick = true;   // v29: back to the saved networks at once
   if (wn_stat && WiFi.status() != WL_CONNECTED) snprintf(wn_stat, wn_stat_n, "Not connected - Settings > Wi-Fi");
 }
 static bool wn_boot(const char *ap, char *status, size_t n) {
@@ -200,7 +226,7 @@ static bool wn_boot(const char *ap, char *status, size_t n) {
   if (!wn_radio_ok) { char d[64]; wn_diag(d, sizeof d); snprintf(status, n, "Wi-Fi radio failed: %s", d); return false; }
   wn_load(); wn_import_driver_creds();
   snprintf(status, n, "Connecting Wi-Fi...");
-  if (wn_auto_connect()) return true;
+  if (wn_auto_connect(2)) return true;   // v29: two rounds before the setup portal opens
   wn_wm = new WiFiManager();
   wn_wm->setConfigPortalBlocking(false); wn_wm->setConfigPortalTimeout(180);
   snprintf(status, n, "WiFi: join AP %s", ap);
@@ -238,8 +264,8 @@ static bool wn_service() {
     }
   }
   if (wn_req_auto && !wn_wm) { wn_req_auto = false; online_now = wn_auto_connect(); }
-  // offline with saved networks: retry every 2 minutes
-  if (!wn_wm && WiFi.status() != WL_CONNECTED && wn_nsaved && millis() - last_retry > 120000) { last_retry = millis(); online_now = wn_auto_connect(); }
-  if (online_now) wn_time_once();
+  // offline with saved networks: retry every minute (v29: was 2)
+  if (!wn_wm && WiFi.status() != WL_CONNECTED && wn_nsaved && (wn_kick || millis() - last_retry > 60000)) { wn_kick = false; last_retry = millis(); online_now = wn_auto_connect(); }
+  if (online_now) { wn_boot_info[0] = 0; wn_time_once(); }
   return online_now;
 }
