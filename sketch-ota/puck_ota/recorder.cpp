@@ -81,6 +81,14 @@ static bool rewrite_header(uint32_t n, bool final_ = false) {
   return true;
 }
 
+fs::FS *rec_fs() { return store; }
+// Notion upload sidecar (/recsync/rec_XXXX.done) must never outlive its recording (file numbers can be reused)
+static void sync_forget(const char *name) {
+  size_t l = strlen(name); if (!store || l < 5) return;
+  char p[48]; snprintf(p, sizeof p, "/recsync/%.*s.done", (int)(l - 4), name);
+  if (store->exists(p)) store->remove(p);
+}
+
 static void scan_files(int *count, int *maxidx, char *lastname) {
   *count = 0; *maxidx = 0; if (lastname) lastname[0] = 0;
   if (!store) return;
@@ -369,6 +377,7 @@ void rec_start() {
   int c, maxidx; scan_files(&c, &maxidx, nullptr);
   char path[40]; int idx = maxidx + 1;
   do snprintf(path, sizeof path, "/rec/rec_%04d.wav", idx++); while (store->exists(path) && idx < 10000);   // never overwrite
+  sync_forget(path + 5);
   strcpy(cur_path, path); wstore = store; fail_step[0] = 0; sd_fellback = false;
   start_free_bytes = free_bytes();
   if (start_free_bytes < 200000) { put_msg("storage full"); return; }
@@ -428,8 +437,10 @@ int rec_list(RecFile *out, int max) {
 
 bool rec_delete(const char *name) {
   if (!store || rec.state != REC_IDLE || rec_playing) return false;
+  if (nu_is_uploading(name)) { put_msg("uploading to Notion"); return false; }
   char p[40]; snprintf(p, sizeof p, "/rec/%s", name);
   bool ok = store->remove(p);
+  if (ok) sync_forget(name);
   int c, m; scan_files(&c, &m, rec.last); rec.count = c;
   rec.free_secs = free_bytes() / BYTES_PER_SEC;
   put_msg(ok ? "deleted" : "delete failed");

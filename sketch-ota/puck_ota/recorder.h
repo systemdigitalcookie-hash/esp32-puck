@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <FS.h>
 
 enum RecStateE { REC_IDLE = 0, REC_RECORDING, REC_FINALIZING, REC_PAUSED };
 
@@ -55,3 +56,9 @@ extern volatile int g_spk_volume;   // 0..100, applied at next playback start
 extern volatile int g_mic_gain;     // total mic gain dB 0..60 (PGA <=33 dB + ES7210 digital), applied at next mic open
 uint64_t rec_free_bytes();
 uint64_t rec_total_bytes();
+
+// ---- Notion upload hooks (notion_sync.h) ----
+fs::FS *rec_fs();                        // storage the recordings live on (SD, or internal flash fallback); NULL before init
+extern volatile uint32_t nu_gen;         // bumps whenever a recording's upload state changes
+int nu_mark_of(const char *name);        // 0 pending, 1 uploaded, 2 last try failed
+bool nu_is_uploading(const char *name);

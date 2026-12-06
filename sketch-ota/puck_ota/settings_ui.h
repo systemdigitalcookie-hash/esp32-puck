@@ -21,9 +21,9 @@ static void settings_load() {   // call before rec_init() so the mic gain applie
 static void settings_save_int(const char *k, int v) { Preferences p; if (p.begin("puck", false)) { p.putInt(k, v); p.end(); } }
 
 // ---------- list ----------
-enum { SET_SOUND = 0, SET_MIC, SET_DISPLAY, SET_CLOCK, SET_STORAGE, SET_WIFI, SET_BATTERY, SET_ABOUT, SET_N };
-static const char *SET_TITLE[SET_N] = {"Sound", "Microphone", "Display", "Date & time", "Storage", "Wi-Fi", "Battery", "About"};
-static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_SYMBOL_EYE_OPEN, LV_SYMBOL_BELL, LV_SYMBOL_SD_CARD, LV_SYMBOL_WIFI, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_SETTINGS};
+enum { SET_SOUND = 0, SET_MIC, SET_DISPLAY, SET_CLOCK, SET_STORAGE, SET_WIFI, SET_NOTION, SET_BATTERY, SET_ABOUT, SET_N };
+static const char *SET_TITLE[SET_N] = {"Sound", "Microphone", "Display", "Date & time", "Storage", "Wi-Fi", "Notion", "Battery", "About"};
+static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_SYMBOL_EYE_OPEN, LV_SYMBOL_BELL, LV_SYMBOL_SD_CARD, LV_SYMBOL_WIFI, LV_SYMBOL_UPLOAD, LV_SYMBOL_BATTERY_FULL, LV_SYMBOL_SETTINGS};
 static lv_obj_t *set_sum[SET_N];
 static lv_obj_t *sub = NULL;          // open sub-screen (NULL when closed)
 static int sub_kind = -1;
@@ -82,6 +82,7 @@ static void settings_summaries() {   // 1 Hz while the Settings page is visible
   else if (!g_bat.present) snprintf(b, sizeof b, "No battery (USB power)");
   else { char lv[16]; bat_level_text(lv, sizeof lv); snprintf(b, sizeof b, "%s%s", lv, g_bat.charging ? ", charging" : ""); }
   ui_set_text(set_sum[SET_BATTERY], b);
+  nu_status_text(b, sizeof b); ui_set_text(set_sum[SET_NOTION], b);
   snprintf(b, sizeof b, "Firmware v%d", FW_VERSION); ui_set_text(set_sum[SET_ABOUT], b);
 }
 
@@ -97,6 +98,7 @@ static void sub_close() {
   if (mt_state == 2 || talk_playing) talk_play_stop();
   mt_state = 0;
   if (sub_kind == SET_WIFI) wf_close();
+  if (sub_kind == SET_NOTION) { nu_enter_req = 2; nu_forget_armed = 0; }   // the key page only lives while this screen is open
   lv_obj_del_async(sub); sub = NULL; sub_kind = -1; ota_lbl = NULL; sub_slider = sub_bar = sub_hint = sub_lbl = NULL;
   for (int i = 0; i < NPAGES; i++) lv_obj_clear_flag(dots[i], LV_OBJ_FLAG_HIDDEN);
 }
@@ -226,6 +228,8 @@ static void cs_build() {
   sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 220, ""); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 290);
 }
 
+#include "notion_ui.h"   // Settings > Notion sub-screen (build + live refresh)
+
 static void sub_refresh() {   // 1 Hz live values
   if (!sub) return;
   char b[64];
@@ -246,6 +250,8 @@ static void sub_refresh() {   // 1 Hz live values
     const esp_partition_t *rp = esp_ota_get_running_partition(); uint32_t slot = rp ? rp->size : 0, used = ESP.getSketchSize();
     if (slot) snprintf(b, sizeof b, "%.2f of %.2f MB (%u%%)", used / 1048576.0, slot / 1048576.0, (unsigned)(used * 100ULL / slot)); else snprintf(b, sizeof b, "%.2f MB", used / 1048576.0);
     ui_set_text(sub_val[7], b);
+  } else if (sub_kind == SET_NOTION) {
+    nu_ui_refresh();
   } else if (sub_kind == SET_WIFI) {
     wf_status();
   } else if (sub_kind == SET_BATTERY) {
@@ -335,6 +341,9 @@ static void sub_open(int kind) {
       break;
     case SET_WIFI:
       wf_build(sub);
+      break;
+    case SET_NOTION:
+      nu_ui_build();
       break;
     case SET_BATTERY:
       kv_row(0, "Level"); kv_row(1, "Voltage"); kv_row(2, "Current"); kv_row(3, "State");

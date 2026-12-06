@@ -19,6 +19,7 @@ static int nfiles = 0;
 static bool list_dirty = true;
 static uint32_t list_t = 0;   // v16: when the recordings list was last rebuilt
 static int list_seen_count = -1;
+static uint32_t list_nu_gen = 0;   // Notion sync state seen by the list
 
 static void fmt_mmss(char *o, size_t n, uint32_t s) {
   if (s >= 3600) snprintf(o, n, "%lu:%02lu:%02lu", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
@@ -198,13 +199,15 @@ static void refresh_list() {
     lv_obj_t *l1 = ui_label(r, &lv_font_montserrat_14, C_TEXT, 0, t); lv_obj_align(l1, LV_ALIGN_TOP_LEFT, 10, 6);
     lv_obj_t *l2 = ui_label(r, &lv_font_montserrat_12, C_GREY, 0, d); lv_obj_align(l2, LV_ALIGN_TOP_RIGHT, -10, 8);
     lv_obj_t *l3 = ui_label(r, &lv_font_montserrat_12, C_GREY, 0, dt); lv_obj_align(l3, LV_ALIGN_TOP_LEFT, 10, 26);
-    // sync slot (future Notion upload): hollow mark = not uploaded yet
+    // Notion sync mark: hollow = not uploaded yet, filled dark = uploaded, filled red = last upload try failed
+    int sm = nu_mark_of(files[i].name);
     lv_obj_t *mk = lv_obj_create(r); lv_obj_remove_style_all(mk);
     lv_obj_set_size(mk, 8, 8); lv_obj_set_style_radius(mk, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(mk, 1, 0); lv_obj_set_style_border_color(mk, lv_color_hex(C_LINE), 0);
+    lv_obj_set_style_border_width(mk, 1, 0); lv_obj_set_style_border_color(mk, lv_color_hex(sm == 2 ? C_RED : sm == 1 ? C_TEXT : C_LINE), 0);
+    if (sm) { lv_obj_set_style_bg_opa(mk, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(mk, lv_color_hex(sm == 2 ? C_RED : C_TEXT), 0); }
     lv_obj_clear_flag(mk, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(mk, LV_ALIGN_TOP_RIGHT, -12, 30);
   }
-  list_seen_count = rec.count;
+  list_seen_count = rec.count; list_nu_gen = nu_gen;
 }
 
 static void ru_build(lv_obj_t *t0) {
@@ -335,7 +338,7 @@ static void ru_tick(uint32_t now) {
         ru_hs_t = now; ru_hs_f = (ru_hs_f + 1) % HEADSET_FRAMES; lv_img_set_src(r_hs_idle, &headset_frames[ru_hs_f]);
       }
 #endif
-      if (!rd && ui_settled && (list_dirty || rec.count != list_seen_count)) refresh_list(); break;   // v16: never mid-swipe
+      if (!rd && ui_settled && (list_dirty || rec.count != list_seen_count || nu_gen != list_nu_gen)) refresh_list(); break;   // v16: never mid-swipe
   }
   rd_tick();
 }

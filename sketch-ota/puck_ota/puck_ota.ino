@@ -111,6 +111,8 @@ static void ota_run() {
   ota_active = false;
 }
 
+static void nu_service();   // notion_sync.h
+static bool nu_fast();
 static void net_task(void *) {
   // v11: saved networks (strongest known first) -> WiFiManager portal "Puck-Setup" only as the fallback
   bool online = wn_boot("Puck-Setup", status_txt, sizeof status_txt);
@@ -122,7 +124,8 @@ static void net_task(void *) {
       if (rec.state != REC_IDLE) { snprintf(status_txt, sizeof status_txt, "stop recording first"); continue; }
       ota_run();
     }
-    vTaskDelay(pdMS_TO_TICKS(200));
+    nu_service();   // Notion upload of pending recordings + key entry page
+    vTaskDelay(pdMS_TO_TICKS(nu_fast() ? 10 : 200));
   }
 }
 
@@ -178,6 +181,7 @@ static bool clock_set_local(int y, int mo, int d, int h, int mi) {
   return true;
 }
 #include "power.h"   // v19: real battery level (BQ27220 gauge, 500 mAh profile), deep sleep, auto sleep
+#include "notion_sync.h"   // v25: Notion upload (uses ota_active, g_bat, rec)
 
 static void time_tick() {
   ensure_tz();
@@ -207,7 +211,7 @@ static void pw_before_sleep() {
   if (gh_cur >= 0) gh_teardown();
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
 }
-static bool pw_busy() { return ota_active; }   // v23: never auto-sleep during an update
+static bool pw_busy() { return ota_active || nu_active; }   // v23: never auto-sleep during an update; v25: nor during a Notion upload
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
@@ -279,7 +283,7 @@ void setup() {
   sb_init();
   pw_load();
   bat_gauge_init(); bat_poll(); delay(30); bat_poll();   // v19: set the gauge to 500 mAh once if needed, first readings
-  xTaskCreate(net_task, "net", 12288, NULL, 1, NULL);
+  xTaskCreate(net_task, "net", 16384, NULL, 1, NULL);
 }
 
 void loop() {
