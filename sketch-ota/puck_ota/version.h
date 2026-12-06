@@ -1,1 +1,1 @@
-#define FW_VERSION 53
+#define FW_VERSION 54
