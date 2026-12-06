@@ -317,6 +317,7 @@ void setup() {
   music_init();      // v25: music volume / shuffle / repeat / last track from NVS
   ps_load();         // v30: screen timeout
   settings_load();   // volume, mic gain, brightness from NVS (before rec_init so the gain applies)
+  nu_load();         // v40: Notion key/sync flags from NVS now; was only read once Wi-Fi had connected, so the key looked "not set" until then
   ensure_tz();
   rtc_init_ctrl();
   time_t e; if (rtc_read_epoch(&e)) { struct timeval tvv = { e, 0 }; settimeofday(&tvv, NULL); time_src = "clock chip"; }   // every boot incl. deep-sleep wake

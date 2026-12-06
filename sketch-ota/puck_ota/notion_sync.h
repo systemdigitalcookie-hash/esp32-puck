@@ -34,8 +34,9 @@ static uint32_t nu_forget_armed = 0;           // UI: "Forget key" needs a secon
 fs::FS *rec_fs();   // recorder.cpp: storage the recordings live on
 
 // ---------- NVS: settings and key ----------
+static bool nu_loaded = false;   // v40: loaded in setup() so Settings > Notion is right before Wi-Fi connects
 static void nu_load() {
-  Preferences p;
+  Preferences p; nu_loaded = true;
   if (p.begin("notion", true)) {
     nu_enabled = p.getBool("en", true); nu_del_after = p.getBool("del", false); nu_key_ok = p.isKey("dk");
     p.end();
@@ -253,7 +254,7 @@ static void nu_status_text(char *o, size_t n) {
 static uint32_t nu_boot_t = 0;
 static void nu_service() {
   uint32_t now = millis();
-  if (!nu_boot_t) { nu_boot_t = now ? now : 1; nu_load(); }
+  if (!nu_boot_t) { nu_boot_t = now ? now : 1; if (!nu_loaded) nu_load(); }
   if (nu_enter_req) { int r = nu_enter_req; nu_enter_req = 0; if (r == 1) nu_ws_start(); else nu_ws_stop(); }
   if (nu_ws) {
     nu_ws->handleClient();
