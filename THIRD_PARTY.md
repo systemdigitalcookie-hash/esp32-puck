@@ -9,6 +9,8 @@
   weather periods, traffic, queue and patience ticks, satisfaction / popularity, unlocks, equipment, staff and advertising prices). Only the rules are used;
   no art, text or audio from that repository is included (its artwork is AI-generated and its credits file still lists distribution-rights confirmation as open).
   License: MIT, notice reproduced below and in the header of `lemon_logic.h`.
+  The v42 additions (Stadium place, four stand tiers and their prices, the $1,500 goal, hourly sales, best profit, the extra news items and the v1 save migration)
+  are ours, not upstream.
 
   ```
   MIT License
@@ -33,3 +35,10 @@
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
   ```
+
+# Original artwork (not third party)
+
+- Lemonade Stand v2 sprites (`sketch-ota/puck_ota/lemon_sprites.h`, sources in `art/lemon/*.png`): original pixel art drawn in code by
+  `tools_lemon_sprites.py` + `tools_lemon_art/*.py` for this project; nothing is traced or copied from any game. The only outside input is the
+  Montserrat font (SIL Open Font License 1.1, the same family LVGL ships), used at build time to letter the shop signs ("LEMONADE", "LEMON").
+  `tools_png2lvgl4.py` converts PNGs to LVGL 4-bit indexed C arrays.
