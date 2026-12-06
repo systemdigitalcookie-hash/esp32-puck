@@ -414,5 +414,5 @@ void loop() {
       fc0 = lv_flush_cnt; fp0 = lv_flush_px; fu0 = lv_flush_us; fps_t = now;
     } else if (gh_cur < 0) fps_t = now;
   }
-  vTaskDelay(pdMS_TO_TICKS(sb_off ? 10 : (gh_cur >= 0 ? 1 : 5)));
+  vTaskDelay(pdMS_TO_TICKS(sb_off ? 10 : (gh_cur >= 0 && !gh_light() ? 1 : 5)));   // v51: the pet is a calm game
 }

@@ -23,3 +23,11 @@
   (save format unchanged). Chinese chess keeps a full-panel touch surface (exempt as a cover surface), a grid whose 90 points are all <= 147 px from the centre, and taps
   snap to your pieces / legal targets within ~20 px; Undo lives in the swipe-down menu. Poker: Fold/Call/Raise and the raise sizes share one 44 px row at y 236.
   Shared: gm_pull pill lands at y 80 with 44 px buttons; start/settings Back/Done is 94x32 + 6 ext at y 282; gm_row is 200 wide.
+- Pikachu Tamagotchi (v51): `game_tama.h` (UI) + `tama_logic.h` (plain-C rules, host test `gcc -O2 tests/tama_test.c -o /tmp/t -lm && /tmp/t`). Art: `python3 tools_tama_art.py`
+  (art/pikachu/*_strip.png + icons -> tama_art.h, 4-bit, ~35 KB frames + 18 KB icons; frames are blitted nearest-neighbour into one PSRAM ARGB buffer). Save /games/tama.dat
+  (magic TAM2 + CRC). Rules step every 5 min of wall clock (MYT, RTC/NTP); closed time is caught up on open (max 48 h, stats floor 15, no sickness offline). Never dies;
+  auto-sleeps 23:00-07:00. Hub entry is `light` (gh_light(): normal screen timeout, no 240 MHz boost, 5 ms loop); 125 ms anim timer only while open, Berry Catch 50 ms only while playing.
+  Sim: `tests/sim/run.sh tama check|shots` (TM_SIM + tm_sim_now fake clock). Leaving the app: Care menu > Exit (or the BOOT long-press home).
+- Games hub (v51): vertical scrolling list (230x192 box at y 84, all corners inside the safe circle, 4 rows of 48 px visible, always-on thin scrollbar); title/subtitle
+  are single-line LONG_DOT labels with fixed widths; keep hub subtitles <= 22 chars (`apps check` asserts no label overlap, single line, <= 22 chars, last row reachable).
+  Building LVGL for the sim from scratch currently fails (stub Arduino.h is C++); copy an existing tests/sim/work/lv.a into a fresh clone.

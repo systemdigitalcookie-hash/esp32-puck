@@ -8,18 +8,23 @@
 #include "game_poker.h"      // v22
 #include "game_xiangqi.h"    // v22
 #include "game_lemon.h"      // v31
+#include "game_tama.h"       // v51: Pikachu Tamagotchi
 #include "games_icons.h"     // v24: 28x28 2-bit icons (tools_icons.py)
 
-struct GhGame { const char *name; const lv_img_dsc_t *icon; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); };
-static const GhGame gh_games[4] = {
-  { "Sudoku", &ic_sudoku, sudoku_open, sudoku_close },
-  { "Poker", &ic_poker, poker_open, poker_close },
-  { "Chinese chess", &ic_xiangqi, xiangqi_open, xiangqi_close },
-  { "Lemonade Stand", &ic_lemon, lemon_open, lemon_close },
+// light: a calm game (the pet) -> normal screen timeout, Power saver CPU speed and a 5 ms loop instead of the game boost (power_save.h, loop())
+struct GhGame { const char *name; const lv_img_dsc_t *icon; void (*open)(lv_obj_t *, void (*)(void)); void (*close)(); bool light; };
+static const GhGame gh_games[5] = {
+  { "Pikachu", &tmi_hub, tama_open, tama_close, true },
+  { "Sudoku", &ic_sudoku, sudoku_open, sudoku_close, false },
+  { "Poker", &ic_poker, poker_open, poker_close, false },
+  { "Chinese chess", &ic_xiangqi, xiangqi_open, xiangqi_close, false },
+  { "Lemonade Stand", &ic_lemon, lemon_open, lemon_close, false },
 };
-#define GH_N 4
-static lv_obj_t *gh_sub[GH_N], *gh_cont = NULL;
+#define GH_N 5
+enum { GH_TAMA = 0, GH_SUDOKU, GH_POKER, GH_XQ, GH_LEMON };
+static lv_obj_t *gh_sub[GH_N], *gh_title[GH_N], *gh_list = NULL, *gh_cont = NULL;
 static int gh_cur = -1, gh_pending = -1;
+static bool gh_light() { return gh_cur >= 0 && gh_games[gh_cur].light; }
 
 static void gh_mem(const char *tag) {
   Serial.printf("[games] %s heap=%u (min %u) psram=%u\n", tag, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -37,16 +42,18 @@ static int gh_get_int(const char *key) {
   }
   return v;
 }
-static void gh_refresh() {
+static void gh_refresh() {   // v51: short one-line subtitles (the row clips with "..." anyway)
   char t[48];
   for (int i = 0; i < GH_N; i++) {
-    if (i == 1) { lv_label_set_text(gh_sub[i], "Texas Hold'em vs bots"); continue; }
-    if (i == 2) { lv_label_set_text(gh_sub[i], "Xiangqi vs the puck"); continue; }
-    if (i == 3) { lemon_hub_text(t, sizeof t); lv_label_set_text(gh_sub[i], t); continue; }
-    {   // Sudoku: best times per difficulty
+    if (!gh_sub[i]) continue;
+    if (i == GH_TAMA) tama_hub_text(t, sizeof t);
+    else if (i == GH_POKER) snprintf(t, sizeof t, "Hold'em vs bots");
+    else if (i == GH_XQ) snprintf(t, sizeof t, "Xiangqi vs the puck");
+    else if (i == GH_LEMON) lemon_hub_text(t, sizeof t);
+    else {   // Sudoku: best times per difficulty
       const char *k[3] = {"sdk_e", "sdk_m", "sdk_h"}; char a[3][8];
       for (int d = 0; d < 3; d++) { int s = gh_get_int(k[d]); if (s) snprintf(a[d], 8, "%d:%02d", s / 60, s % 60); else strcpy(a[d], "--"); }
-      snprintf(t, sizeof t, "Best  E %s  M %s  H %s", a[0], a[1], a[2]);
+      if (!gh_get_int(k[0]) && !gh_get_int(k[1]) && !gh_get_int(k[2])) snprintf(t, sizeof t, "Classic 9x9 puzzles"); else snprintf(t, sizeof t, "Best %s %s %s", a[0], a[1], a[2]);
     }
     lv_label_set_text(gh_sub[i], t);
   }
@@ -90,6 +97,12 @@ static void gh_stress_step() {
   if (gh_stress & 1) { gh_pending = idx % GH_N; gh_launch_async(NULL); } else gh_teardown();
   gh_stress++;
 }
+#define GH_LIST_W 230
+#define GH_LIST_H 192    // 4 rows visible; corners (65,84) / (295,276): 148.7 px from the centre
+#define GH_LIST_Y 84
+#define GH_ROW_H 48
+#define GH_TXT_X 46
+#define GH_TXT_W (GH_LIST_W - GH_TXT_X - 24)   // up to the chevron
 static void gh_build(lv_obj_t *t) {
   { Preferences p; if (p.begin("puck", false)) { p.remove("g_best"); p.remove("g_axis"); p.end(); } }                 // Drive game keys (v12)
   { Preferences p; if (p.begin("games", false)) { p.remove("2048"); p.remove("flappy"); p.remove("snake"); p.end(); } }   // old game scores (2048 v14, Flappy/Snake v20)
@@ -98,23 +111,32 @@ static void gh_build(lv_obj_t *t) {
     lv_obj_t *hb = lv_obj_create(t); lv_obj_remove_style_all(hb); lv_obj_set_size(hb, 120, 44); lv_obj_set_pos(hb, 120, 46);
     lv_obj_add_flag(hb, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(hb, LV_OBJ_FLAG_SCROLLABLE); lv_obj_add_event_cb(hb, gh_stress_cb, LV_EVENT_LONG_PRESSED, NULL); }
   ui_divider(t, 220, 62);
-  lv_obj_t *list = lv_obj_create(t); lv_obj_remove_style_all(list);
-  lv_obj_set_size(list, 220, 4 * 48 + 2); lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 80);   // v49: 4 rows of 220x48 = y 80..272, every corner inside the 150 px circle
-  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN); lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+  // v51: 5+ games -> a vertically scrolling list. The list box (230x192 at y 84) has every corner inside the 150 px safe circle, and rows are
+  // clipped to it, so whatever part of a row is visible (and tappable) is inside the circle. Rows are 48 px: title (16 px font) at y 5,
+  // subtitle (12 px) at y 27, both single-line with a fixed width and "..." (v49 bug: the subtitle's align call sat inside a comment, so it
+  // was drawn at the row's top-left over the title).
+  gh_list = lv_obj_create(t); lv_obj_t *list = gh_list; lv_obj_remove_style_all(list);
+  lv_obj_set_size(list, GH_LIST_W, GH_LIST_H); lv_obj_set_pos(list, (360 - GH_LIST_W) / 2, GH_LIST_Y);
+  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN); lv_obj_set_scroll_dir(list, LV_DIR_VER); lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ON);
+  lv_obj_set_style_bg_opa(list, LV_OPA_60, LV_PART_SCROLLBAR); lv_obj_set_style_bg_color(list, lv_color_hex(C_GREY), LV_PART_SCROLLBAR);   // always-on thin bar: "more below"
+  lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR); lv_obj_set_style_radius(list, 2, LV_PART_SCROLLBAR); lv_obj_set_style_pad_right(list, 1, LV_PART_SCROLLBAR);
+  lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE); lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLL_ELASTIC); lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
   for (int i = 0; i < GH_N; i++) {
     lv_obj_t *r = lv_obj_create(list); lv_obj_remove_style_all(r);
-    lv_obj_set_size(r, 220, 48);
-    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(r, GH_LIST_W, GH_ROW_H);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE); lv_obj_add_flag(r, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(r, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_color(r, lv_color_hex(C_PRESS), LV_STATE_PRESSED);
     lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0); lv_obj_set_style_border_width(r, i < GH_N - 1 ? 1 : 0, 0);
     lv_obj_set_style_border_color(r, lv_color_hex(C_DIV), 0);
     lv_obj_add_event_cb(r, gh_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     lv_obj_t *ic = lv_img_create(r); lv_img_set_src(ic, gh_games[i].icon); lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(ic, LV_ALIGN_LEFT_MID, 8, 0);
-    lv_obj_t *ti = ui_label(r, &lv_font_montserrat_16, C_TEXT, 0, gh_games[i].name);
-    lv_obj_set_style_text_align(ti, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(ti, LV_ALIGN_TOP_LEFT, 46, 5);
-    gh_sub[i] = ui_label(r, &lv_font_montserrat_12, C_GREY, 150, "");
-    lv_label_set_long_mode(gh_sub[i], LV_LABEL_LONG_DOT); lv_obj_set_height(gh_sub[i], 16);   // v49: one line, "..." if longer lv_obj_set_style_text_align(gh_sub[i], LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(gh_sub[i], LV_ALIGN_TOP_LEFT, 46, 27);
+    lv_obj_t *ti = gh_title[i] = ui_label(r, &lv_font_montserrat_16, C_TEXT, 0, gh_games[i].name);
+    lv_label_set_long_mode(ti, LV_LABEL_LONG_DOT); lv_obj_set_size(ti, GH_TXT_W, 20);
+    lv_obj_set_style_text_align(ti, LV_TEXT_ALIGN_LEFT, 0); lv_obj_set_pos(ti, GH_TXT_X, 5);
+    gh_sub[i] = ui_label(r, &lv_font_montserrat_12, C_GREY, 0, "");
+    lv_label_set_long_mode(gh_sub[i], LV_LABEL_LONG_DOT); lv_obj_set_size(gh_sub[i], GH_TXT_W, 16);
+    lv_obj_set_style_text_align(gh_sub[i], LV_TEXT_ALIGN_LEFT, 0); lv_obj_set_pos(gh_sub[i], GH_TXT_X, 27);
     lv_obj_t *ch = ui_label(r, &lv_font_montserrat_12, C_LINE, 0, LV_SYMBOL_RIGHT); lv_obj_align(ch, LV_ALIGN_RIGHT_MID, -8, 0);
   }
   gh_refresh();

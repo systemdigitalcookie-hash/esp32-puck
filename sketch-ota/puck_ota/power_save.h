@@ -27,7 +27,7 @@ static bool ps_screen_hold() {      // keep the screen on
   return false;
 }
 static bool ps_heavy() {            // work that needs the full 240 MHz
-  return gh_cur >= 0 || music_active() || rec.state != REC_IDLE || rec_playing || talk_playing || ota_active || nu_active || fs_hot() || wn_wm_on();
+  return (gh_cur >= 0 && !gh_light()) || music_active() || rec.state != REC_IDLE || rec_playing || talk_playing || ota_active || nu_active || fs_hot() || wn_wm_on();
 }
 static int ps_cpu_for(bool idle_all, bool quiet) {   // quiet: screen dimmed/off and nothing busy
   if (!g_saver) return idle_all ? 80 : 240;           // saver off: the v30 behaviour
@@ -55,7 +55,7 @@ static void ps_tick() {
   if (now - last < 250) return; last = now;
   bool dim_quiet = false;
   if (!sb_off) {
-    uint32_t lim = g_scr_ms ? (gh_cur >= 0 ? g_scr_ms * 3 : g_scr_ms) : 0;   // a game gets 3x (long thinking in chess)
+    uint32_t lim = g_scr_ms ? (gh_cur >= 0 && !gh_light() ? g_scr_ms * 3 : g_scr_ms) : 0;   // a game gets 3x (long thinking in chess); v51: not the pet (gh_light)
     uint32_t idle = lv_disp_get_inactive_time(NULL);
     if (!lim || ps_screen_hold() || idle < lim / 2) {
       if (ps_dimmed) { ps_dimmed = false; Set_Backlight_Pos(g_bright); }

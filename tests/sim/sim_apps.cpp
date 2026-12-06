@@ -27,7 +27,30 @@ static bool tap_label(lv_obj_t *o, const char *name) {   // REAL touch at the ce
 static void hub() {
   // same container as the firmware: a tile of a 360x360 tileview (puck_ota.ino)
   lv_obj_t *tv = lv_tileview_create(lv_scr_act()); lv_obj_set_size(tv, 360, 360); lv_obj_set_pos(tv, 0, 0); lv_obj_set_style_bg_color(tv, lv_color_hex(C_BG), 0); lv_obj_set_style_bg_opa(tv, LV_OPA_COVER, 0);
-  lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF); lv_obj_t *t = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT); gh_build(t); V("a00_hub"); lv_obj_del(tv); run(100);
+  lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF); lv_obj_t *t = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT); gh_build(t); V("a00_hub");
+  { // v51: hub rows/labels never overlap, every label is one line, the list scrolls and all rows can be reached
+    lv_obj_update_layout(gh_list); int bad = 0;
+    for (int i = 0; i < GH_N; i++) {
+      lv_area_t a, b; lv_obj_get_coords(gh_title[i], &a); lv_obj_get_coords(gh_sub[i], &b);
+      lv_area_t x; if (_lv_area_intersect(&x, &a, &b)) { printf("  overlap: row %d title/subtitle\n", i); bad++; }
+      const lv_font_t *ft = lv_obj_get_style_text_font(gh_title[i], 0), *fs = lv_obj_get_style_text_font(gh_sub[i], 0);
+      if (lv_area_get_height(&a) > lv_font_get_line_height(ft) + 2 || lv_area_get_height(&b) > lv_font_get_line_height(fs) + 2) { printf("  row %d label taller than one line\n", i); bad++; }
+      lv_area_t r; lv_obj_get_coords(lv_obj_get_parent(gh_title[i]), &r);
+      if (!_lv_area_is_in(&a, &r, 0) || !_lv_area_is_in(&b, &r, 0)) { printf("  row %d label outside its row\n", i); bad++; }
+      for (uint32_t k = 0; k < lv_obj_get_child_cnt(lv_obj_get_parent(gh_title[i])); k++) { lv_obj_t *c = lv_obj_get_child(lv_obj_get_parent(gh_title[i]), k);
+        if (c == gh_title[i] || c == gh_sub[i]) continue; lv_area_t o; lv_obj_get_coords(c, &o);
+        if (_lv_area_intersect(&x, &o, &a) || _lv_area_intersect(&x, &o, &b)) { printf("  row %d label overlaps icon/chevron\n", i); bad++; } }
+      if (i) { lv_area_t p; lv_obj_get_coords(lv_obj_get_parent(gh_title[i - 1]), &p); if (p.y2 >= r.y1) { printf("  rows %d/%d overlap\n", i - 1, i); bad++; } }
+      if (strlen(lv_label_get_text(gh_sub[i])) > 22) { printf("  row %d subtitle longer than 22 chars\n", i); bad++; }
+      printf("  row %d: \"%s\" / \"%s\"\n", i, lv_label_get_text(gh_title[i]), lv_label_get_text(gh_sub[i]));
+    }
+    EXPECT(bad == 0, "hub labels: single line, no overlaps");
+    EXPECT(lv_obj_get_scroll_bottom(gh_list) > 0, "hub list scrolls (5 games)");
+    lv_obj_scroll_to_y(gh_list, LV_COORD_MAX, LV_ANIM_OFF); run(200); V("a00b_hub_bottom");
+    EXPECT(lv_obj_get_scroll_bottom(gh_list) <= 0, "scrolled to the last row");
+    { lv_area_t l, rr; lv_obj_get_coords(gh_list, &l); lv_obj_get_coords(lv_obj_get_parent(gh_title[GH_N - 1]), &rr); EXPECT(_lv_area_is_in(&rr, &l, 0), "last row fully visible at the bottom"); }
+  }
+  lv_obj_del(tv); run(100);
 }
 // ---------------- Sudoku ----------------
 static void sudoku() {
