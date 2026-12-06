@@ -127,7 +127,7 @@ static void net_task(void *) {
       ota_run();
     }
     nu_service();   // Notion upload of pending recordings + key entry page
-    vTaskDelay(pdMS_TO_TICKS(nu_fast() ? 10 : 200));
+    vTaskDelay(pdMS_TO_TICKS((nu_fast() || wn_wm) ? 10 : 200));   // fast while a web page (key entry or setup portal) is open
   }
 }
 
@@ -215,7 +215,7 @@ static void pw_before_sleep() {
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
   music_pause();                        // v25: saves the track + position
 }
-static bool pw_busy() { return ota_active || nu_active; }   // v23: never auto-sleep during an update; v25: nor during a Notion upload
+static bool pw_busy() { return ota_active || nu_active || wn_wm_on(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v27: nor while the Puck-Setup hotspot is up
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
@@ -281,6 +281,7 @@ static void build_ui() {
 void setup() {
   pw_boot();   // v19: release the pins the last deep sleep held (backlight etc.)
   Serial.begin(115200);
+  wn_radio_init();   // v27: bring the Wi-Fi radio up first, before the UI/audio take internal RAM (net task then reuses it)
   I2C_Init(); Backlight_Init(); LCD_Init(); Lvgl_Init();
   pinMode(9, OUTPUT); digitalWrite(9, LOW);           // speaker amp off
   build_ui();

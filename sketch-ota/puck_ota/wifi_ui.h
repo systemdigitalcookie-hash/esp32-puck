@@ -140,6 +140,7 @@ static void wf_forget_cb(lv_event_t *e) {
   ui_style_msgbox(m); lv_obj_set_width(m, 230); lv_obj_center(m);
   lv_obj_add_event_cb(m, wf_forget_ok, LV_EVENT_VALUE_CHANGED, NULL);
 }
+static void wf_status();
 static void wf_rebuild() {
   if (!wf_list) return;
   lv_obj_clean(wf_list);
@@ -148,6 +149,7 @@ static void wf_rebuild() {
   else {
     memcpy(wf_rows, wn_scan, sizeof wf_rows); wf_nrows = wn_nscan;
     wf_section(wf_nrows ? "Networks" : (wn_scan_state == WN_FAIL ? "Scan failed - tap Scan" : "No networks found"));
+    if (!wf_nrows) wf_status();   // v27: diagnostics line under the title
     for (int i = 0; i < wf_nrows; i++) {
       lv_obj_t *r = wf_row(40); lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
       lv_obj_add_event_cb(r, wf_net_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -183,8 +185,10 @@ static void wf_status() {
   if (!wf_open) return;
   bool on = WiFi.status() == WL_CONNECTED;
   lv_label_set_text(wf_ssid, on ? WiFi.SSID().c_str() : "Not connected");
-  char b[64];
+  char b[80];
   if (on) snprintf(b, sizeof b, "%s  |  %d dBm", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
+  else if (!wn_radio_ok || (wn_scan_gen && wn_scan_rc <= 0 && wn_scan_state != WN_BUSY)) wn_diag(b, sizeof b);   // v27: show why the list is empty
+  else if (wn_wm_on()) snprintf(b, sizeof b, "Pick below, or join Puck-Setup on a phone");
   else snprintf(b, sizeof b, "Pick a network below");
   lv_label_set_text(wf_info, b);
 }

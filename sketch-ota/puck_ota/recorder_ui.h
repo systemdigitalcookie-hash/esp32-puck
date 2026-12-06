@@ -222,11 +222,15 @@ static void ru_build(lv_obj_t *t0) {
   lv_label_set_text(rl, "Record");
   lv_obj_set_style_radius(rb, 18, 0); lv_obj_align(rb, LV_ALIGN_TOP_MID, 0, 174);
   lv_obj_add_event_cb(rb, ru_rec_cb, LV_EVENT_CLICKED, NULL);
-  lv_obj_align(rl, LV_ALIGN_CENTER, 8, 0);
+  // v27: theme padding pushed the dot into the 'R'. No side padding; dot + 10 px gap + text centred as one group.
+  lv_obj_set_style_pad_hor(rb, 0, 0);
+  lv_coord_t tw = lv_txt_get_width("Record", 6, &lv_font_montserrat_14, 0, LV_TEXT_FLAG_NONE);
+  lv_coord_t x0 = (124 - 2 - (12 + 10 + tw)) / 2;   // 1 px border each side
+  lv_obj_align(rl, LV_ALIGN_LEFT_MID, x0 + 22, 0);
   lv_obj_t *dot = lv_obj_create(rb); lv_obj_remove_style_all(dot);
   lv_obj_set_size(dot, 12, 12); lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0); lv_obj_set_style_bg_color(dot, lv_color_hex(C_RED), 0);
-  lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(dot, LV_ALIGN_LEFT_MID, 18, 0);
+  lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE); lv_obj_align(dot, LV_ALIGN_LEFT_MID, x0, 0);
   list_y = 222;
 #else
   ui_title(rp_ready, "Recorder");
