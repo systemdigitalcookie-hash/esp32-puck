@@ -1,1 +1,1 @@
-#define FW_VERSION 22
+#define FW_VERSION 23

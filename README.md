@@ -109,3 +109,6 @@ Games page = Sudoku, Poker and Chinese chess (Flappy/Snake removed in v20). Logi
 - `poker_logic.h` (hand evaluator, side pots, bots) -> `tests/pk_test.c` (hand ranks, equity sanity, 16k simulated hands with chip conservation).
 - Run: `gcc -O2 -std=gnu11 tests/xq_test.c -o /tmp/xq_test && /tmp/xq_test` (same for pk_test).
 - Fonts: `tools_fonts.sh` (14 piece glyphs + 楚河漢界 + card suits as small LVGL fonts). Save files on internal FAT: `/games/poker.dat` (chips), `/games/xq.dat` (stats + game in progress).
+
+## v23 OTA fix
+v22 "update failed" = version check and download shared one TLS client; release-assets keeps the connection alive, so the firmware request (Host: github.com) went to the wrong server (HTTP 500). Each request now uses its own client. Settings > Storage shows FAT/RAM/PSRAM/app slot; About shows Wi-Fi dBm, progress % and real errors.

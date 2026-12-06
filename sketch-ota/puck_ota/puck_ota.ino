@@ -47,6 +47,69 @@ static void nav_apply() {
 
 static void btn_cb(lv_event_t *e) { want_check = true; }
 
+// ================= OTA (v23) =================
+// Root cause of "update failed" after a good version.txt check (v22): the version check and the download shared ONE WiFiClientSecure.
+// version.txt is served via a redirect to release-assets.githubusercontent.com, whose server (Azure Blob) answers "Connection: keep-alive".
+// HTTPClient::end() leaves a keep-alive connection open, and HTTPClient::connect() reuses ANY still-connected client, so the firmware
+// request ("Host: github.com", a different server) was written onto the old release-assets socket -> wrong HTTP code -> "update failed".
+// Fix: every request gets its own fresh client and is closed (stop()) afterwards; no keep-alive reuse. Also: Wi-Fi power save off while
+// updating, real error text, progress %, 3 automatic tries, and the screen/battery auto-sleep is blocked while an update runs.
+static volatile bool ota_active = false;
+static volatile int ota_pct = -1;
+static int ota_target = 0;
+static char ota_err[72];
+static void ota_heap(char *o, size_t n) {
+  snprintf(o, n, "RAM %uK (max %uK)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+}
+static void ota_progress_cb(int cur, int total) {
+  if (total <= 0) return;
+  int p = (int)((int64_t)cur * 100 / total);
+  if (p != ota_pct) { ota_pct = p; snprintf(status_txt, sizeof status_txt, "Downloading v%d  %d%%", ota_target, p); }
+}
+// 0 = installed (restarts), 1 = up to date, 2 = failed (ota_err says why)
+static int ota_once() {
+  int remote = -1, code = 0, tl = 0; char eb[48] = "";
+  {  // 1) version.txt with its own client; closed completely before the download starts
+    WiFiClientSecure c; c.setCACert(GH_ROOT_CAS); c.setTimeout(15);
+    HTTPClient h; h.setReuse(false); h.setConnectTimeout(10000); h.setTimeout(15000); h.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    if (!h.begin(c, String(OTA_BASE) + "/version.txt")) { snprintf(ota_err, sizeof ota_err, "Check failed: bad URL"); return 2; }
+    code = h.GET();
+    if (code == 200) remote = h.getString().toInt(); else if (code < 0) tl = c.lastError(eb, sizeof eb);
+    h.end(); c.stop();
+  }
+  if (code != 200) { snprintf(ota_err, sizeof ota_err, "Check failed: %s (%d%s)", code < 0 ? HTTPClient::errorToString(code).c_str() : "HTTP", code, tl ? ", tls" : ""); if (tl) Serial.printf("[ota] tls error %d: %s\n", tl, eb); return 2; }
+  if (remote <= FW_VERSION) return 1;
+  ota_target = remote; ota_pct = -1;
+  snprintf(status_txt, sizeof status_txt, "Downloading v%d...", remote);
+  char hp[40]; ota_heap(hp, sizeof hp); Serial.printf("[ota] v%d -> v%d, %s, min free %uK\n", FW_VERSION, remote, hp, (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+  WiFiClientSecure c; c.setCACert(GH_ROOT_CAS); c.setTimeout(30);   // 2) fresh client for the firmware (HTTPUpdate uses HTTP/1.0 + close)
+  HTTPUpdate hu(30000);
+  hu.rebootOnUpdate(false); hu.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS); hu.onProgress(ota_progress_cb);
+  t_httpUpdate_return r = hu.update(c, String(OTA_BASE) + "/firmware.bin");
+  if (r == HTTP_UPDATE_OK) {
+    snprintf(status_txt, sizeof status_txt, "Installed v%d - restarting", remote); Serial.println("[ota] done, restarting");
+    vTaskDelay(pdMS_TO_TICKS(1200)); ESP.restart(); return 0;
+  }
+  tl = c.lastError(eb, sizeof eb);
+  snprintf(ota_err, sizeof ota_err, "%s (%d%s)", hu.getLastErrorString().c_str(), hu.getLastError(), tl ? ", tls" : "");
+  Serial.printf("[ota] update failed: %s tls=%d %s\n", ota_err, tl, eb);
+  return 2;
+}
+static void ota_run() {
+  ota_active = true;
+  wifi_ps_type_t ps = WiFi.getSleep(); WiFi.setSleep(false);   // power save makes long downloads stall
+  int res = 2;
+  for (int a = 1; a <= 3 && res == 2; a++) {
+    if (WiFi.status() != WL_CONNECTED) { snprintf(ota_err, sizeof ota_err, "No Wi-Fi"); }
+    else { snprintf(status_txt, sizeof status_txt, a == 1 ? "Checking..." : "Checking... (try %d/3)", a); res = ota_once(); }
+    if (res == 2 && a < 3) { snprintf(status_txt, sizeof status_txt, "%s - retry %d/3", ota_err, a + 1); vTaskDelay(pdMS_TO_TICKS(2500 * a)); }
+  }
+  WiFi.setSleep(ps);
+  if (res == 1) snprintf(status_txt, sizeof status_txt, "Up to date (v%d)", FW_VERSION);
+  else if (res == 2) { char hp[40]; ota_heap(hp, sizeof hp); snprintf(status_txt, sizeof status_txt, "%s, %d dBm, %s", ota_err, (int)WiFi.RSSI(), hp); }
+  ota_active = false;
+}
+
 static void net_task(void *) {
   // v11: saved networks (strongest known first) -> WiFiManager portal "Puck-Setup" only as the fallback
   bool online = wn_boot("Puck-Setup", status_txt, sizeof status_txt);
@@ -56,17 +119,7 @@ static void net_task(void *) {
     if (want_check) {
       want_check = false;
       if (rec.state != REC_IDLE) { snprintf(status_txt, sizeof status_txt, "stop recording first"); continue; }
-      WiFiClientSecure c; c.setCACert(GH_ROOT_CAS);   // TLS validated against pinned roots
-      HTTPClient h; h.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS); h.begin(c, String(OTA_BASE) + "/version.txt");
-      int code = h.GET(); int remote = code == 200 ? h.getString().toInt() : -1; h.end();
-      if (remote > FW_VERSION) {
-        snprintf(status_txt, sizeof status_txt, "updating to v%d...", remote);
-        httpUpdate.rebootOnUpdate(true);
-        httpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-        httpUpdate.update(c, String(OTA_BASE) + "/firmware.bin");
-        snprintf(status_txt, sizeof status_txt, "update failed");
-      } else if (code == 200) snprintf(status_txt, sizeof status_txt, "Up to date");
-      else snprintf(status_txt, sizeof status_txt, "Update check failed (%d)", code);
+      ota_run();
     }
     vTaskDelay(pdMS_TO_TICKS(200));
   }
@@ -153,7 +206,7 @@ static void pw_before_sleep() {
   if (gh_cur >= 0) gh_teardown();
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
 }
-static bool pw_busy() { return false; }
+static bool pw_busy() { return ota_active; }   // v23: never auto-sleep during an update
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)

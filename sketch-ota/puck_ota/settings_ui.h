@@ -3,6 +3,9 @@
 #pragma once
 #include <Preferences.h>
 #include "wifi_ui.h"
+#include "FFat.h"
+#include "esp_ota_ops.h"
+#include "esp_heap_caps.h"
 
 static int g_bright = 70;
 
@@ -24,7 +27,7 @@ static const char *SET_ICON[SET_N] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_AUDIO, LV_
 static lv_obj_t *set_sum[SET_N];
 static lv_obj_t *sub = NULL;          // open sub-screen (NULL when closed)
 static int sub_kind = -1;
-static lv_obj_t *sub_val[6], *sub_lbl, *sub_slider, *sub_bar, *sub_hint;
+static lv_obj_t *sub_val[10], *sub_lbl, *sub_slider, *sub_bar, *sub_hint;
 static lv_obj_t *ota_lbl = NULL;      // About: OTA status line (NULL when About is closed)
 static void sub_open(int kind);
 
@@ -72,8 +75,8 @@ static void settings_summaries() {   // 1 Hz while the Settings page is visible
     if (tn > (time_t)EPOCH_2026) { struct tm tl; localtime_r(&tn, &tl); strftime(b, sizeof b, "%H:%M  %d %b %Y", &tl); } else snprintf(b, sizeof b, "Not set");
     ui_set_text(set_sum[SET_CLOCK], b); }
   char gb[16]; fmt_gb(gb, sizeof gb, rec_free_bytes());
-  snprintf(b, sizeof b, "%s %s free", rec.storage[0] ? rec.storage : "-", gb); ui_set_text(set_sum[SET_STORAGE], b);
-  if (WiFi.status() == WL_CONNECTED) snprintf(b, sizeof b, "%s", WiFi.SSID().c_str()); else snprintf(b, sizeof b, "Not connected");
+  snprintf(b, sizeof b, "%s %s free, RAM %uK", rec.storage[0] ? rec.storage : "-", gb, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024)); ui_set_text(set_sum[SET_STORAGE], b);
+  if (WiFi.status() == WL_CONNECTED) snprintf(b, sizeof b, "%s  %d dBm", WiFi.SSID().c_str(), (int)WiFi.RSSI()); else snprintf(b, sizeof b, "Not connected");
   ui_set_text(set_sum[SET_WIFI], b);
   if (!g_bat.ok) snprintf(b, sizeof b, "Gauge not responding");
   else if (!g_bat.present) snprintf(b, sizeof b, "No battery (USB power)");
@@ -115,6 +118,17 @@ static void kv_row(int i, const char *key) {
   ui_divider(sub, 236, y + 26);
 }
 
+// compact row (font 12, 25 px pitch) for the Storage & memory screen: key at the left, value right-aligned
+static void kv_small(int i, const char *key) {
+  int y = 70 + i * 25;
+  lv_obj_t *k = ui_label(sub, &lv_font_montserrat_12, C_GREY, 0, key); lv_obj_set_style_text_align(k, LV_TEXT_ALIGN_LEFT, 0); lv_obj_set_pos(k, 62, y + 3);
+  sub_val[i] = ui_label(sub, &lv_font_montserrat_12, C_TEXT, 150, ""); lv_label_set_long_mode(sub_val[i], LV_LABEL_LONG_DOT);
+  lv_obj_set_style_text_align(sub_val[i], LV_TEXT_ALIGN_RIGHT, 0); lv_obj_set_pos(sub_val[i], 148, y + 3);
+  ui_divider(sub, 236, y + 21);
+}
+static void fmt_mb(char *o, size_t n, uint64_t b) { if (b >= 1000000000ULL) snprintf(o, n, "%.1f GB", b / 1e9); else if (b >= 1000000ULL) snprintf(o, n, "%.1f MB", b / 1e6); else snprintf(o, n, "%u KB", (unsigned)(b / 1000)); }
+static const char *rssi_word(int r) { return r > -55 ? "good" : r > -67 ? "ok" : r > -75 ? "weak" : "poor"; }
+static uint64_t mem_fat_tot = 0, mem_fat_free = 0; static uint32_t mem_fat_t = 0;
 static lv_obj_t *mk_slider(int y, int lo, int hi, int v) {
   lv_obj_t *s = lv_slider_create(sub);
   lv_obj_set_size(s, 210, 6); lv_obj_align(s, LV_ALIGN_TOP_MID, 0, y);
@@ -216,11 +230,22 @@ static void sub_refresh() {   // 1 Hz live values
   if (!sub) return;
   char b[64];
   if (sub_kind == SET_STORAGE) {
-    char f[16], t[16]; fmt_gb(f, sizeof f, rec_free_bytes()); fmt_gb(t, sizeof t, rec_total_bytes());
-    ui_set_text(sub_val[0], rec.sd[0] ? rec.sd : (!strcmp(rec.storage, "SD") ? "SD card" : "Internal flash"));
-    snprintf(b, sizeof b, "%s of %s", f, t); ui_set_text(sub_val[1], b);
-    fmt_dur(f, sizeof f, rec.free_secs); ui_set_text(sub_val[2], f);
-    snprintf(b, sizeof b, "%d", rec.count); ui_set_text(sub_val[3], b);
+    char f[24], t[24];
+    snprintf(b, sizeof b, "%s, %d files", rec.sd[0] ? "SD card" : (!strcmp(rec.storage, "SD") ? "SD card" : "Internal"), rec.count); ui_set_text(sub_val[0], b);
+    fmt_mb(f, sizeof f, rec_free_bytes()); fmt_mb(t, sizeof t, rec_total_bytes()); snprintf(b, sizeof b, "%s of %s free", f, t); ui_set_text(sub_val[1], b);
+    fmt_dur(f, sizeof f, rec.free_secs); snprintf(b, sizeof b, "%s left", f); ui_set_text(sub_val[2], b);
+    if (millis() - mem_fat_t > 4000 || !mem_fat_t) { mem_fat_t = millis(); mem_fat_tot = FFat.totalBytes(); mem_fat_free = FFat.freeBytes(); }   // FAT free-space scan is not free: every 4 s
+    if (mem_fat_tot) { fmt_mb(f, sizeof f, mem_fat_tot - mem_fat_free); fmt_mb(t, sizeof t, mem_fat_free); snprintf(b, sizeof b, "%s used, %s free", f, t); } else snprintf(b, sizeof b, "not mounted");
+    ui_set_text(sub_val[3], b);
+    uint32_t hf = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), hl = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    snprintf(b, sizeof b, "%u KB, max %u KB", (unsigned)(hf / 1024), (unsigned)(hl / 1024)); ui_set_text(sub_val[4], b);
+    lv_obj_set_style_text_color(sub_val[4], lv_color_hex(hl < 45000 ? C_RED : C_TEXT), 0);   // below ~45 KB a TLS update may not fit
+    snprintf(b, sizeof b, "low %u KB", (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024)); ui_set_text(sub_val[5], b);
+    size_t ps_t = heap_caps_get_total_size(MALLOC_CAP_SPIRAM), ps_f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    snprintf(b, sizeof b, "%.1f of %.1f MB free", ps_f / 1048576.0, ps_t / 1048576.0); ui_set_text(sub_val[6], b);
+    const esp_partition_t *rp = esp_ota_get_running_partition(); uint32_t slot = rp ? rp->size : 0, used = ESP.getSketchSize();
+    if (slot) snprintf(b, sizeof b, "%.2f of %.2f MB (%u%%)", used / 1048576.0, slot / 1048576.0, (unsigned)(used * 100ULL / slot)); else snprintf(b, sizeof b, "%.2f MB", used / 1048576.0);
+    ui_set_text(sub_val[7], b);
   } else if (sub_kind == SET_WIFI) {
     wf_status();
   } else if (sub_kind == SET_BATTERY) {
@@ -230,6 +255,9 @@ static void sub_refresh() {   // 1 Hz live values
       snprintf(b, sizeof b, "%+d mA", g_bat.ma); ui_set_text(sub_val[2], b);
     } else { ui_set_text(sub_val[0], g_bat.ok ? "None" : "--"); ui_set_text(sub_val[1], g_bat.ok ? "-" : "--"); ui_set_text(sub_val[2], "-"); }
     bat_state_text(b, sizeof b); ui_set_text(sub_val[3], b);
+  } else if (sub_kind == SET_ABOUT) {
+    if (WiFi.status() == WL_CONNECTED) { int r = WiFi.RSSI(); snprintf(b, sizeof b, "%d dBm (%s)", r, rssi_word(r)); } else snprintf(b, sizeof b, "not connected");
+    ui_set_text(sub_val[3], b);
   }
 }
 
@@ -302,7 +330,8 @@ static void sub_open(int kind) {
       cs_build();
       break;
     case SET_STORAGE:
-      kv_row(0, "Using"); kv_row(1, "Free"); kv_row(2, "Rec. time"); kv_row(3, "Recordings");
+      kv_small(0, "Recordings"); kv_small(1, "Rec. space"); kv_small(2, "Rec. time"); kv_small(3, "Internal FAT");
+      kv_small(4, "Free RAM"); kv_small(5, "RAM since boot"); kv_small(6, "PSRAM"); kv_small(7, "App slot");
       break;
     case SET_WIFI:
       wf_build(sub);
@@ -314,13 +343,13 @@ static void sub_open(int kind) {
       sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 230, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 258);
       break;
     case SET_ABOUT:
-      kv_row(0, "Firmware"); kv_row(1, "Built"); kv_row(2, "Device");
+      kv_row(0, "Firmware"); kv_row(1, "Built"); kv_row(2, "Device"); kv_row(3, "Wi-Fi signal");
       snprintf(b, sizeof b, "v%d", FW_VERSION); lv_label_set_text(sub_val[0], b);
       lv_label_set_text(sub_val[1], __DATE__);
       { String m = WiFi.macAddress(); m.replace(":", ""); lv_label_set_text(sub_val[2], m.c_str()); }
-      { lv_obj_t *t = ui_btn(sub, 150, 36, "Check update", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 186); lv_obj_add_event_cb(t, btn_cb, LV_EVENT_CLICKED, NULL); }
-      ota_lbl = ui_label(sub, &lv_font_montserrat_12, C_GREY, 210, status_txt);
-      lv_label_set_long_mode(ota_lbl, LV_LABEL_LONG_DOT); lv_obj_align(ota_lbl, LV_ALIGN_TOP_MID, 0, 232);
+      { lv_obj_t *t = ui_btn(sub, 150, 36, "Check update", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 212); lv_obj_add_event_cb(t, btn_cb, LV_EVENT_CLICKED, NULL); }
+      ota_lbl = ui_label(sub, &lv_font_montserrat_12, C_GREY, 220, status_txt);   // wraps to 3 lines: progress %, or the real error + RSSI + free RAM
+      lv_label_set_long_mode(ota_lbl, LV_LABEL_LONG_WRAP); lv_obj_align(ota_lbl, LV_ALIGN_TOP_MID, 0, 254);
       break;
   }
   sub_refresh();
