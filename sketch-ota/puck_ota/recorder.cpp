@@ -60,6 +60,24 @@ static void wav_header(uint8_t *h, uint32_t data_len) {
   memcpy(h + 36, "data", 4); memcpy(h + 40, &data_len, 4);
 }
 
+// v32: the writer's SD/flash block is reserved ONCE at boot (rec_reserve_buffers, first thing in setup) and never freed.
+// Root cause of "Save failed: no DMA buffer" (v30/v31): the 16 KB DMA block used to be allocated lazily when a recording started; by then
+// Wi-Fi, LVGL, TLS, audio and game allocations had fragmented internal RAM and no 16 KB DMA-capable piece was left.
+// Fallbacks: 16K -> 8K -> 4K internal DMA, then 16K PSRAM (SD_MMC copies non-DMA buffers through its own 512 B DMA bounce buffer per
+// sector, and the flash driver copies PSRAM sources through internal RAM), so writes still work, only slower than from DMA RAM.
+static uint8_t *wblk = nullptr; static uint32_t wblk_sz = 0; static bool wblk_ps = false;
+void rec_reserve_buffers() {
+  if (wblk) return;
+  static const uint32_t SZ[3] = {16384, 8192, 4096};
+  for (uint32_t s : SZ) { wblk = (uint8_t *)heap_caps_aligned_alloc(4, s, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); if (wblk) { wblk_sz = s; break; } }
+  if (!wblk) { wblk = (uint8_t *)heap_caps_aligned_alloc(4, 16384, MALLOC_CAP_SPIRAM); if (wblk) { wblk_sz = 16384; wblk_ps = true; } }
+  Serial.printf("[rec] write block %uK %s\n", (unsigned)(wblk_sz / 1024), wblk ? (wblk_ps ? "PSRAM" : "DMA") : "NONE");
+}
+void rec_mem_text(char *o, size_t n) {
+  snprintf(o, n, "wr %uK%s | RAM %uK max %uK DMA %uK", (unsigned)(wblk_sz / 1024), wblk ? (wblk_ps ? " PS" : "") : " none",
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
+}
 volatile bool rec_writer_alive = false;   // writer task still running (save in progress or stuck)
 static char cur_path[40];
 static fs::FS *wstore = nullptr;          // storage the current file lives on (fixed for the whole recording)
@@ -67,7 +85,7 @@ static char fail_step[64];                // first failing save step, with errno
 static void fail(const char *fmt, ...) {
   if (fail_step[0]) return;
   va_list ap; va_start(ap, fmt); vsnprintf(fail_step, sizeof fail_step, fmt, ap); va_end(ap);
-  Serial.printf("[rec] FAIL %s\n", fail_step);
+  { char m[64]; rec_mem_text(m, sizeof m); Serial.printf("[rec] FAIL %s (%s)\n", fail_step, m); }
 }
 // Header rewrite. v11: seek back to the END (not a remembered position) and report failures: an unchecked failed
 // seek-back would have written audio over the start of the file.
@@ -120,21 +138,24 @@ static uint32_t free_bytes() {
 static bool sd_failed = false, sd_fellback = false;   // sd_failed: a write test / real write failed -> internal flash until reboot
 // 8 KB write + read-back through an internal, 4-byte-aligned DMA buffer (never PSRAM)
 static bool sd_selftest(int *err) {
-  uint8_t *b = (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  // v32: use the reserved write block (no extra 8 KB DMA allocation) unless a recording is using it right now
+  bool own = !wblk || rec_writer_alive; uint32_t TN = own ? 8192 : (wblk_sz < 8192 ? wblk_sz : 8192);
+  uint8_t *b = own ? (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) : wblk;
+  if (!b && own) b = (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_SPIRAM);
   if (!b) { *err = ENOMEM; return false; }
-  for (int i = 0; i < 8192; i++) b[i] = (uint8_t)(i * 7 + 3);
+  for (uint32_t i = 0; i < TN; i++) b[i] = (uint8_t)(i * 7 + 3);
   bool ok = false; errno = 0;
   File f = SD_MMC.open("/_selftest.bin", FILE_WRITE);
-  if (f) { ok = f.write(b, 8192) == 8192; *err = errno; f.close(); } else *err = errno ? errno : EIO;
+  if (f) { ok = f.write(b, TN) == TN; *err = errno; f.close(); } else *err = errno ? errno : EIO;
   if (ok) {
-    memset(b, 0, 8192); errno = 0;
+    memset(b, 0, TN); errno = 0;
     File r = SD_MMC.open("/_selftest.bin", FILE_READ);
-    ok = r && r.read(b, 8192) == 8192; *err = errno;
+    ok = r && r.read(b, TN) == TN; *err = errno;
     if (r) r.close();
-    for (int i = 0; ok && i < 8192; i++) if (b[i] != (uint8_t)(i * 7 + 3)) ok = false;
+    for (uint32_t i = 0; ok && i < TN; i++) if (b[i] != (uint8_t)(i * 7 + 3)) ok = false;
   }
   SD_MMC.remove("/_selftest.bin");
-  heap_caps_free(b);
+  if (own) heap_caps_free(b);
   return ok;
 }
 static bool sd_mount_try() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each must pass the write test
@@ -208,16 +229,15 @@ static void capture_task(void *) {
 }
 
 static void writer_task(void *) {
-  static uint8_t *blk = NULL; const uint32_t BLK_SZ = 16384;
-  if (!blk) blk = (uint8_t *)heap_caps_aligned_alloc(4, BLK_SZ, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);   // DMA-capable internal RAM, never PSRAM
-  if (!blk) { fail("no DMA buffer"); stop_req = true; }
+  uint8_t *blk = wblk; const uint32_t BLK_SZ = wblk_sz;   // v32: reserved at boot (rec_start refuses to start without it)
+  if (!blk) { fail("no write buffer"); stop_req = true; }
   uint32_t last_hdr = 0;
   bool werr = false, hdr_live = true;
   rec_writer_alive = true;
   for (;;) {
     uint32_t avail = head - tail;
     bool finishing = cap_done;
-    if (avail >= 8192 || (finishing && avail > 0)) {
+    if (avail >= (BLK_SZ < 8192 ? BLK_SZ : 8192) || (finishing && avail > 0)) {
       uint32_t n = blk ? min<uint32_t>(avail, BLK_SZ) : avail;
       if (!blk) { tail += n; continue; }
       uint32_t off = tail % RING_SZ, first = min<uint32_t>(n, RING_SZ - off);
@@ -378,6 +398,8 @@ void rec_start() {
   music_stop_for_rec();
   if (rec_writer_alive) { put_msg("previous save stuck - restart puck"); return; }
   if (rec_playing) { put_msg("stop playback first"); return; }
+  if (!wblk) rec_reserve_buffers();   // v32: never start capturing without somewhere to write it
+  if (!wblk) { char m[64]; rec_mem_text(m, sizeof m); char b[sizeof rec.msg]; snprintf(b, sizeof b, "No write buffer - restart puck (%s)", m); put_msg(b); Serial.printf("[rec] %s\n", b); return; }
   if (!mount_storage()) return;
   int c, maxidx; scan_files(&c, &maxidx, nullptr);
   char path[40]; int idx = maxidx + 1;
@@ -395,7 +417,7 @@ void rec_start() {
   char err[48];
   if (!mic_open(err, sizeof err)) {
     snprintf(rec.mic, sizeof rec.mic, "mic: %s", err);
-    put_msg("mic start failed"); wf.close(); store->remove(path); return;
+    { char m[64]; rec_mem_text(m, sizeof m); char b[sizeof rec.msg]; snprintf(b, sizeof b, "mic start failed (%s)", m); put_msg(b); Serial.printf("[rec] %s, %s\n", b, err); } wf.close(); store->remove(path); return;
   }
   stop_req = false; cap_done = false;
   put_msg("recording");

@@ -21,6 +21,8 @@ struct RecInfo {
 
 extern RecInfo rec;
 
+void rec_reserve_buffers();   // v32: FIRST thing in setup(): reserve the SD write block before Wi-Fi/LVGL fragment internal RAM
+void rec_mem_text(char *o, size_t n);   // v32: "wr 16K DMA | RAM 61K max 30K DMA 28K" for diagnostics
 bool rec_init();    // call once after I2C (Wire) is up
 void rec_start();   // no-op unless idle
 void rec_stop();    // asks recorder to stop and finalize the WAV (non-blocking)

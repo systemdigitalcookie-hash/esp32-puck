@@ -248,7 +248,8 @@ static void sub_refresh() {   // 1 Hz live values
     uint32_t hf = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), hl = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     snprintf(b, sizeof b, "%u KB, max %u KB", (unsigned)(hf / 1024), (unsigned)(hl / 1024)); ui_set_text(sub_val[4], b);
     lv_obj_set_style_text_color(sub_val[4], lv_color_hex(hl < 45000 ? C_RED : C_TEXT), 0);   // below ~45 KB a TLS update may not fit
-    snprintf(b, sizeof b, "low %u KB", (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024)); ui_set_text(sub_val[5], b);
+    { char m[64]; rec_mem_text(m, sizeof m); char *bar = strchr(m, '|'); if (bar) bar[-1] = 0;   // v32: recorder write block + largest DMA block
+      snprintf(b, sizeof b, "low %uK, %s, DMA %uK", (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024), m, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024)); ui_set_text(sub_val[5], b); }
     size_t ps_t = heap_caps_get_total_size(MALLOC_CAP_SPIRAM), ps_f = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     snprintf(b, sizeof b, "%.1f of %.1f MB free", ps_f / 1048576.0, ps_t / 1048576.0); ui_set_text(sub_val[6], b);
     const esp_partition_t *rp = esp_ota_get_running_partition(); uint32_t slot = rp ? rp->size : 0, used = ESP.getSketchSize();

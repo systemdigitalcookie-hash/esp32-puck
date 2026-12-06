@@ -380,9 +380,13 @@ static void audio_task(void *) {
 static bool session_begin(int idx, int32_t start_ms) {
   if (rec.state != REC_IDLE || rec_playing || talk_playing) { set_msg("Recorder is busy"); return false; }
   if (!rec_sd_ready()) { set_msg("No SD card"); return false; }
+  // v32: internal RAM first, PSRAM if internal is fragmented (SD reads bounce through the driver's DMA buffer); all freed when playback stops
   mbuf = (uint8_t *)heap_caps_aligned_alloc(4, MBUF_SZ, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!mbuf) mbuf = (uint8_t *)heap_caps_aligned_alloc(4, MBUF_SZ, MALLOC_CAP_SPIRAM);
   pcm = (int16_t *)heap_caps_malloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!pcm) pcm = (int16_t *)heap_caps_malloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t), MALLOC_CAP_SPIRAM);
   dec = (mp3dec_t *)heap_caps_malloc(sizeof(mp3dec_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!dec) dec = (mp3dec_t *)heap_caps_malloc(sizeof(mp3dec_t), MALLOC_CAP_SPIRAM);
   ob = (int16_t *)malloc(OB_FRAMES * sizeof(int16_t));
   auto fail = [&](const char *m) { set_msg(m); heap_caps_free(mbuf); heap_caps_free(pcm); heap_caps_free(dec); free(ob); mbuf = NULL; pcm = NULL; dec = NULL; ob = NULL; if (tx) { i2s_channel_disable(tx); i2s_del_channel(tx); tx = NULL; } digitalWrite(M_PA, LOW); return false; };
   if (!mbuf || !pcm || !dec || !ob) return fail("Out of memory");
