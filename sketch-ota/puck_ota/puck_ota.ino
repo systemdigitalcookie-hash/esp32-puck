@@ -9,6 +9,7 @@
 #include <HTTPUpdate.h>
 #include "wifi_net.h"
 #include "recorder.h"
+#include "music_player.h"   // v25 music player engine (SD card /music)
 #if __has_include("headset_img.h")
 #include "headset_img.h"   // personal asset (gitignored): animated headset character, LVGL indexed 2-bit frames
 #define HAVE_HEADSET 1
@@ -32,10 +33,11 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // v15: was 8 KB; LVGL event chains + gam
 static char status_txt[96] = "v" FW_STR " booting";
 static volatile bool want_check = false;
 static lv_obj_t *tv, *dots[5], *lbl_clock, *lbl_date, *lbl_tsrc, *lbl_bat;
-#define NPAGES 4   // 0 Recorder (+ recordings), 1 Clock (home), 2 Games, 3 Settings   (v21: Tauke page removed)
+#define NPAGES 5   // 0 Recorder (+ recordings), 1 Clock (home), 2 Music, 3 Games, 4 Settings   (v21: Tauke page removed, v25: Music added)
 #define PG_CLOCK 1
-#define PG_GAME 2
-#define PG_STATUS 3
+#define PG_MUSIC 2
+#define PG_GAME 3
+#define PG_STATUS 4
 // one place decides whether pages can be swiped (recording and playing the game lock it)
 static bool lock_rec = false, lock_game = false;
 static bool ui_settled = true;   // v16: tileview at rest (not mid-swipe); slow SD/I2C work waits for this
@@ -202,6 +204,7 @@ static void time_tick() {
 
 #include "settings_ui.h"
 #include "games_hub.h"
+#include "music_ui.h"   // v25
 #include "screen_btn.h"
 
 // v18 screen button (BOOT): long press = close whatever is open and go to the Clock page
@@ -210,12 +213,14 @@ static void btn_before_off() {}
 static void pw_before_sleep() {
   if (gh_cur >= 0) gh_teardown();
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
+  music_pause();                        // v25: saves the track + position
 }
 static bool pw_busy() { return ota_active || nu_active; }   // v23: never auto-sleep during an update; v25: nor during a Notion upload
 static void btn_home() {
   if (gh_cur >= 0) gh_teardown();                    // game (Sudoku saves on close)
   if (rd) rd_close();                                // recording detail (stops playback)
   sub_close();                                       // Settings sub-screen, Wi-Fi picker/keyboard, mic test
+  mu_close_overlay();                                // v25: music track list / volume (music keeps playing)
   if (talk_playing) talk_play_stop();
   if (ru == RU_ERROR) ru_set(RU_READY);
   if (!lock_rec) lv_obj_set_tile_id(tv, PG_CLOCK, 0, LV_ANIM_OFF);   // a running recording keeps its page
@@ -236,8 +241,9 @@ static void build_ui() {
   lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
   lv_obj_t *t0 = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);
   lv_obj_t *t1 = lv_tileview_add_tile(tv, 1, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
-  lv_obj_t *t2 = lv_tileview_add_tile(tv, 2, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
-  lv_obj_t *t3 = lv_tileview_add_tile(tv, 3, 0, LV_DIR_LEFT);
+  lv_obj_t *tm = lv_tileview_add_tile(tv, PG_MUSIC, 0, LV_DIR_LEFT | LV_DIR_RIGHT);   // v25
+  lv_obj_t *t2 = lv_tileview_add_tile(tv, PG_GAME, 0, LV_DIR_LEFT | LV_DIR_RIGHT);
+  lv_obj_t *t3 = lv_tileview_add_tile(tv, PG_STATUS, 0, LV_DIR_LEFT);
 
   // ---------- page 0: recorder + recent recordings ----------
   ru_build(t0);
@@ -252,10 +258,13 @@ static void build_ui() {
   lbl_bat = ui_label(t1, &lv_font_montserrat_14, C_GREY, 160, "");   // v19: battery indicator
   lv_obj_align(lbl_bat, LV_ALIGN_TOP_MID, 0, 246);
 
-  // ---------- page 2: Games hub ----------
+  // ---------- page 2: Music (v25) ----------
+  mu_build(tm);
+
+  // ---------- page 3: Games hub ----------
   gh_build(t2);
 
-  // ---------- page 3: settings (Android-style list) ----------
+  // ---------- page 4: settings (Android-style list) ----------
   settings_build(t3);
   lv_obj_set_tile_id(tv, PG_CLOCK, 0, LV_ANIM_OFF);   // v24: boot / deep-sleep wake lands on the Clock page (Recorder is one swipe right)
 
@@ -275,6 +284,7 @@ void setup() {
   I2C_Init(); Backlight_Init(); LCD_Init(); Lvgl_Init();
   pinMode(9, OUTPUT); digitalWrite(9, LOW);           // speaker amp off
   build_ui();
+  music_init();      // v25: music volume / shuffle / repeat / last track from NVS
   settings_load();   // volume, mic gain, brightness from NVS (before rec_init so the gain applies)
   ensure_tz();
   rtc_init_ctrl();
@@ -302,6 +312,7 @@ void loop() {
     ru_tick(now);
     sub_tick();
   }
+  mu_tick(settled && !sb_off && (sx / 360 == PG_MUSIC), now);   // v25
   gh_tick(settled ? sx / 360 == PG_GAME : (sx / 360 == PG_GAME || (sx + 359) / 360 == PG_GAME));
   if (now - last_ui >= 100) {
     last_ui = now;

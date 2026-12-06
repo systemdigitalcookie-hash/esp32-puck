@@ -303,7 +303,7 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
 
 // ---------- main-loop service ----------
 static bool pw_idle_ok() {
-  return rec.state == REC_IDLE && !rec_playing && !talk_playing && !pw_busy() &&
+  return rec.state == REC_IDLE && !rec_playing && !talk_playing && !music_active() && !pw_busy() &&
          strncmp(status_txt, "Updating", 8) && strncmp(status_txt, "Checking", 8);
 }
 // Call every loop(). screen_off/off_t come from screen_btn.h; batt_open = Settings > Battery is showing (poll faster).

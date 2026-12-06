@@ -1,5 +1,6 @@
 // Meeting recorder: ES7210 dual mic (I2S, 16 kHz) -> mono 16-bit WAV on microSD or internal FAT.
 #include "recorder.h"
+#include "music_player.h"   // v25: music_stop_for_rec() before anything takes the shared I2S port + codec
 #include "ESP_I2S.h"
 #include "es7210.h"
 #include "es8311.h"
@@ -154,6 +155,9 @@ static bool sd_mount_try() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each 
   else snprintf(rec.sd, sizeof rec.sd, "No SD card");
   return false;
 }
+
+// v25: read-only users of the SD card (music player): mount it if it is not mounted yet
+extern "C" bool rec_sd_ready() { if (!sd_ok && !sd_failed) sd_ok = sd_mount_try(); return sd_ok; }
 
 static bool mount_storage() {
   if (!sd_ok && !sd_failed) sd_ok = sd_mount_try();
@@ -371,6 +375,7 @@ bool rec_init() {
 
 void rec_start() {
   if (rec.state != REC_IDLE || !ring) return;
+  music_stop_for_rec();
   if (rec_writer_alive) { put_msg("previous save stuck - restart puck"); return; }
   if (rec_playing) { put_msg("stop playback first"); return; }
   if (!mount_storage()) return;
@@ -491,6 +496,7 @@ static void play_task(void *) {
 
 void rec_play(const char *name) {
   if (rec.state != REC_IDLE || rec_playing || !store) return;
+  music_stop_for_rec();
   char p[40]; snprintf(p, sizeof p, "/rec/%s", name);
   pf = store->open(p, FILE_READ);
   if (!pf) { put_msg("cannot open file"); return; }
@@ -561,6 +567,7 @@ static void talk_cap_task(void *) {
 
 bool talk_cap_start(int16_t *buf, uint32_t max_samples) {
   if (rec.state != REC_IDLE || rec_playing || talk_playing || !tc_done || !buf) return false;
+  music_stop_for_rec();
   char err[48];
   if (!mic_open(err, sizeof err)) { snprintf(rec.mic, sizeof rec.mic, "mic: %s", err); return false; }
   tc_buf = buf; tc_max = max_samples; talk_cap_n = 0; tc_stop = false; tc_done = false;
@@ -601,6 +608,7 @@ static void talk_play_task(void *) {
 
 bool talk_play_start(const int16_t *pcm, uint32_t samples) {
   if (rec.state != REC_IDLE || rec_playing || talk_playing || !tc_done || !pcm || !samples) return false;
+  music_stop_for_rec();
   pinMode(PIN_PA, OUTPUT); digitalWrite(PIN_PA, LOW);
   i2s.setPins(PIN_BCK, PIN_WS, PIN_DOUT, PIN_DIN, PIN_MCK);
   i2s.setTimeout(1000);
