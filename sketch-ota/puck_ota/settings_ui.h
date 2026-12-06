@@ -137,11 +137,11 @@ static const char *rssi_word(int r) { return r > -55 ? "good" : r > -67 ? "ok" :
 static uint64_t mem_fat_tot = 0, mem_fat_free = 0; static uint32_t mem_fat_t = 0;
 static int sd_remount_n = 0;
 static void sd_remount_cb(lv_event_t *e) {   // v33; v41: always shows something - "Mounting...", then the full result on the SD card line (with a try counter)
-  lv_obj_t *l = (lv_obj_t *)lv_event_get_user_data(e); char m[96];
+  lv_obj_t *l = (lv_obj_t *)lv_event_get_user_data(e); char m[200];
   ui_set_text(l, "Mounting..."); if (sub_val[8]) ui_set_text(sub_val[8], "Mounting the card, a few seconds..."); lv_refr_now(NULL);
   bool ok = rec_sd_remount(m, sizeof m);
   sd_remount_n++;
-  char r[128]; snprintf(r, sizeof r, "[try %d] %s", sd_remount_n, m[0] ? m : "no result");
+  char r[220]; snprintf(r, sizeof r, "[try %d] %s", sd_remount_n, m[0] ? m : "no result");
   if (sub_val[8]) { ui_set_text(sub_val[8], r); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(ok ? C_TEXT : C_RED), 0); }
   ui_set_text(l, ok ? "SD mounted" : "Remount SD");
   lv_refr_now(NULL);
@@ -250,7 +250,7 @@ static void cs_build() {
 
 static void sub_refresh() {   // 1 Hz live values
   if (!sub) return;
-  char b[64];
+  char b[200];   // v50: the SD line can be long (exact mismatch details)
   if (sub_kind == SET_STORAGE) {
     char f[24], t[24];
     // v33: was "SD card" whenever rec.sd had any text - including "No SD card"; now says where recordings really go and why
@@ -263,11 +263,11 @@ static void sub_refresh() {   // 1 Hz live values
     ui_set_text(sub_val[3], b);
     { uint64_t cs, tot, fr;   // v34: explicit SD card row
       if (rec_sd_info(&cs, &tot, &fr)) {
-        if (tot) { fmt_mb(f, sizeof f, fr); fmt_mb(t, sizeof t, tot); snprintf(b, sizeof b, "OK %s, %s free of %s", rec_sd_mode(), f, t); }
+        if (tot) { fmt_mb(f, sizeof f, fr); fmt_mb(t, sizeof t, tot); snprintf(b, sizeof b, "OK %s, %s free of %s%s", rec_sd_mode(), f, t, !strncmp(rec.sd, "SD WARN", 7) ? " - WARN: write test was flaky, press Remount SD for details" : ""); }
         else { char e[48]; rec_sd_fs_text(e, sizeof e); fmt_mb(t, sizeof t, cs); snprintf(b, sizeof b, "%s card, %s", t, e[0] ? e : "size unreadable - check card on a PC"); }   // v35
       }
       else snprintf(b, sizeof b, "%s", rec.sd[0] ? rec.sd : "not checked yet");
-      { char d[128]; if (sd_remount_n) snprintf(d, sizeof d, "[try %d] %s", sd_remount_n, b); else snprintf(d, sizeof d, "%s", b);
+      { char d[220]; if (sd_remount_n) snprintf(d, sizeof d, "[try %d] %s", sd_remount_n, b); else snprintf(d, sizeof d, "%s", b);
         ui_set_text(sub_val[8], d); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(!strncmp(b, "OK", 2) ? C_TEXT : C_RED), 0); } }
     uint32_t hf = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), hl = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     snprintf(b, sizeof b, "%u KB, max %u KB", (unsigned)(hf / 1024), (unsigned)(hl / 1024)); ui_set_text(sub_val[4], b);

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include "FS.h"
 #include "SD_MMC.h"
+#include "sd_test_util.h"
+#include "esp_random.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "ff.h"
@@ -176,23 +178,29 @@ static uint32_t sd_fail_ms = 0;
 static void sd_mark_failed() { sd_failed = true; sd_fail_ms = millis(); }
 static const char *sd_stage = ""; static char sd_stage_buf[32];
 // 8 KB write + read-back through an internal, 4-byte-aligned DMA buffer (never PSRAM)
+static uint32_t sd_prev_seed = 0;
+static char sd_caps[16] = "";                 // where the test buffer lives, for the diagnostics
+static char sd_cmp_txt[96] = "";              // v50: the exact mismatch of the last failed compare
+static SdCmp sd_last_cmp;
+static const char *sd_buf_caps(const void *p) { return esp_ptr_internal(p) ? (esp_ptr_dma_capable(p) ? "int+DMA" : "int") : (esp_ptr_external_ram(p) ? "PSRAM!" : "other"); }
+// One write + read-back trial. v50: a fresh hash pattern per trial (sd_test_util.h), the first mismatch is kept in sd_last_cmp / sd_cmp_txt,
+// and every step names itself in sd_stage with its own errno.
 static bool sd_selftest(int *err) {
-  // v32: use the reserved write block (no extra 8 KB DMA allocation) unless a recording is using it right now
-  // v36: back to the v29 behaviour - its own 8 KB internal DMA buffer. Only if that fails, borrow the reserved write block, and only when
-  // it is internal DMA RAM (never PSRAM) and no recording is using it.
-  // v41: every step names itself in sd_stage and keeps its own errno, so the Storage screen says exactly which step failed.
+  // 8 KB internal DMA buffer; else the reserved write block (internal DMA only, never PSRAM); else 2 KB internal DMA.
   uint32_t TN = 8192; bool own = true;
   uint8_t *b = (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   if (!b && wblk && !wblk_ps && !rec_writer_alive) { b = wblk; own = false; TN = wblk_sz < 8192 ? wblk_sz : 8192; }
-  if (!b) { b = (uint8_t *)heap_caps_aligned_alloc(4, 2048, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); if (b) TN = 2048; }   // v47: fragmented RAM: a 2 KB test still proves the card works
-  if (!b) { *err = ENOMEM; sd_stage = "alloc 8K DMA buffer"; return false; }
-  for (uint32_t i = 0; i < TN; i++) b[i] = (uint8_t)(i * 7 + 3);
-  bool ok = false; errno = 0; *err = 0;
+  if (!b) { b = (uint8_t *)heap_caps_aligned_alloc(4, 2048, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); if (b) TN = 2048; }
+  if (!b) { *err = ENOMEM; sd_stage = "alloc test buffer"; return false; }
+  snprintf(sd_caps, sizeof sd_caps, "%s %uK%s", sd_buf_caps(b), (unsigned)(TN / 1024), ((uintptr_t)b & 3) ? " UNALIGNED" : "");
+  uint32_t seed = (esp_random() | 1u);
+  sd_fill(b, TN, seed);
+  bool ok = false; errno = 0; *err = 0; sd_cmp_txt[0] = 0;
   SD_MMC.remove("/_selftest.bin");
   File f = SD_MMC.open("/_selftest.bin", FILE_WRITE);
   if (!f) { *err = errno ? errno : EIO; sd_stage = "create file"; }
   else {
-    errno = 0; size_t w = f.write(b, TN); int we = errno; f.close();
+    errno = 0; size_t w = f.write(b, TN); int we = errno; f.flush(); f.close();   // flush + close: the data is on the card before it is read back
     if (w != TN) { *err = we ? we : EIO; snprintf(sd_stage_buf, sizeof sd_stage_buf, "write %uK (%u B done)", (unsigned)(TN / 1024), (unsigned)w); sd_stage = sd_stage_buf; }
     else ok = true;
   }
@@ -202,14 +210,13 @@ static bool sd_selftest(int *err) {
     if (!r) { sd_stage = "reopen file"; if (*err) Serial.printf("[sd] selftest reopen failed 3x, errno %d, exists %d\n", *err, (int)SD_MMC.exists("/_selftest.bin")); }
     else {
       if (tries) Serial.printf("[sd] selftest reopen needed %d retries\n", tries);
-      errno = 0; size_t n = r.read(b, TN); int re = errno; r.close();
-      if (n != TN) { *err = re ? re : EIO; snprintf(sd_stage_buf, sizeof sd_stage_buf, "read back (%u B)", (unsigned)n); sd_stage = sd_stage_buf; }
-      else {
-        ok = true; for (uint32_t i = 0; ok && i < TN; i++) if (b[i] != (uint8_t)(i * 7 + 3)) ok = false;
-        if (!ok) { *err = 0; sd_stage = "data compare"; } else sd_stage = "verify";
-      }
+      errno = 0; size_t n = r.read(b, TN); int re = errno; uint32_t fsz = r.size(); r.close();
+      if (n != TN) { *err = re ? re : EIO; snprintf(sd_stage_buf, sizeof sd_stage_buf, "read back (%u of %u B, file %u)", (unsigned)n, (unsigned)TN, (unsigned)fsz); sd_stage = sd_stage_buf; }
+      else if (!sd_compare(b, TN, seed, sd_prev_seed, &sd_last_cmp)) { *err = 0; sd_stage = "data compare"; sd_cmp_text(sd_last_cmp, sd_cmp_txt, sizeof sd_cmp_txt); }
+      else { ok = true; sd_stage = "verify"; }
     }
   }
+  sd_prev_seed = seed;
   SD_MMC.remove("/_selftest.bin");
   if (own) heap_caps_free(b);
   return ok;
@@ -233,38 +240,69 @@ static int sd_log_hook(const char *fmt, va_list ap) {
   }
   return sd_old_vprintf ? sd_old_vprintf(fmt, ap) : vprintf(fmt, ap);
 }
-static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each must pass the write test. v41: a second pass when the card answered but a test failed
-  struct Cfg { bool one; int khz; } cfgs[5] = { {false, 20000}, {true, 20000}, {true, 10000}, {true, 5000}, {true, 1000} };   // v47: + 1 MHz last resort
+static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 -> 1 MHz. v50: a config whose first write test fails gets 2 more tests;
+                                     // it is accepted with a warning if any of them passes (flaky), and skipped if all 3 fail. v41: a second pass when the card answered but a test failed
+  struct Cfg { bool one; int khz; } cfgs[5] = { {false, 20000}, {true, 20000}, {true, 10000}, {true, 5000}, {true, 1000} };
   bool pins = SD_MMC.setPins(15, 14, 16, 17, 12, 13);
   if (!pins) { snprintf(rec.sd, sizeof rec.sd, "SD error: setPins failed (pins 15,14,16,17,12,13)"); return false; }
   int lasterr = 0; bool card = false; sd_esp[0] = 0;
+  char hist[100] = "";   // one short entry per failed config: "4b20: data compare @12 exp 5A got 00" (the first 2 are kept)
+  int hn = 0;
   for (int pass = 0; pass < 2; pass++) {
     if (pass) { if (!card) break; delay(300); }
     for (auto &c : cfgs) {
       SD_MMC.end();
       if (!SD_MMC.begin("/sdcard", c.one, false, c.khz, 10) || SD_MMC.cardType() == CARD_NONE) { Serial.printf("[sd] begin %s %d kHz failed: %s\n", c.one ? "1-bit" : "4-bit", c.khz, sd_esp); SD_MMC.end(); continue; }
       card = true;
-      int err = 0;
-      if (sd_selftest(&err)) { snprintf(rec.sd, sizeof rec.sd, "SD OK (%s %d MHz)", c.one ? "1-bit" : "4-bit", c.khz / 1000); snprintf(sd_mode, sizeof sd_mode, "%s %d MHz", c.one ? "1-bit" : "4-bit", c.khz / 1000); Serial.printf("[sd] %s%s\n", rec.sd, pass ? " (2nd pass)" : ""); return true; }
-      lasterr = err; Serial.printf("[sd] %s %d kHz failed at \"%s\", errno %d (%s) %s\n", c.one ? "1-bit" : "4-bit", c.khz, sd_stage, err, err ? strerror(err) : "-", sd_esp);
+      char mode[16]; snprintf(mode, sizeof mode, "%s %d MHz", c.one ? "1-bit" : "4-bit", c.khz / 1000);
+      int err = 0, passed = 0, failed = 0; char first_fail[96] = "";
+      for (int t = 0; t < 3; t++) {
+        if (sd_selftest(&err)) { passed++; if (!failed) break; }   // first test passed: done (normal case, no extra time)
+        else {
+          failed++; lasterr = err;
+          if (!first_fail[0]) snprintf(first_fail, sizeof first_fail, "%s%s%s", sd_stage, sd_cmp_txt[0] ? " " : "", sd_cmp_txt);
+          Serial.printf("[sd] %s test %d failed at \"%s\", errno %d (%s) %s | buf %s%s%s\n", mode, t + 1, sd_stage, err, err ? strerror(err) : "-", sd_esp, sd_caps, sd_cmp_txt[0] ? " | " : "", sd_cmp_txt);
+          delay(50);
+        }
+      }
+      if (passed) {
+        snprintf(sd_mode, sizeof sd_mode, "%s", mode);
+        if (failed) snprintf(rec.sd, sizeof rec.sd, "SD WARN: flaky (%d of %d tests ok, %s) - first failure: %.40s", passed, passed + failed, mode, first_fail);
+        else snprintf(rec.sd, sizeof rec.sd, "SD OK (%s)", mode);
+        Serial.printf("[sd] %s%s%s\n", rec.sd, pass ? " (2nd pass)" : "", failed ? " - mounted anyway" : "");
+        return true;
+      }
+      if (hn < 2) { int l = strlen(hist); snprintf(hist + l, sizeof hist - l, "%s%s: %.44s", l ? " ; " : "", c.one ? (c.khz >= 20000 ? "1b20" : "1b") : "4b20", first_fail); hn++; }
     }
   }
   SD_MMC.end();
   if (card) {
     sd_mark_failed();
-    snprintf(rec.sd, sizeof rec.sd, "SD error: %s failed, errno %d (%s)%s%s | DMA %uK", sd_stage, lasterr, lasterr ? strerror(lasterr) : "none", sd_esp[0] ? " | " : "", sd_esp,
+    snprintf(rec.sd, sizeof rec.sd, "SD error: %s failed, errno %d (%s)%s%s | buf %s | %s | DMA %uK", sd_stage, lasterr, lasterr ? strerror(lasterr) : "none", sd_esp[0] ? " | " : "", sd_esp, sd_caps, hist,
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
     Serial.printf("[sd] %s\n", rec.sd);
   } else snprintf(rec.sd, sizeof rec.sd, "No SD card%s%s | DMA %uK", sd_esp[0] ? " | mount: " : "", sd_esp, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
   return false;
 }
 volatile int rec_cpu_pin = 0;
+static bool sd_mount_try_locked();
 static void sd_reset_pins() {   // v47: forget any earlier host/pad state (pads left in an odd mode after a failed mount, a wake from deep sleep or a remount)
   static const int pins[] = {15, 14, 16, 17, 12, 13};
   for (int g : pins) { gpio_reset_pin((gpio_num_t)g); pinMode(g, INPUT_PULLUP); }
   delay(50);
 }
+static SemaphoreHandle_t sd_mtx() { static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex(); return m; }
 static bool sd_mount_try() {
+  // v50: ONE mount attempt at a time. The music scan (rec_sd_ready), the recorder (mount_storage) and Remount can each call this from different
+  // tasks; two at once shared /_selftest.bin (one task's remove/write landed between the other's write and read-back = "data compare failed")
+  // and called SD_MMC.end()/begin() under each other.
+  xSemaphoreTakeRecursive(sd_mtx(), portMAX_DELAY);
+  if (sd_ok) { xSemaphoreGiveRecursive(sd_mtx()); return true; }   // another task mounted it while we waited
+  bool r = sd_mount_try_locked();
+  xSemaphoreGiveRecursive(sd_mtx());
+  return r;
+}
+static bool sd_mount_try_locked() {
   // v47: the SD host must not see a CPU clock change while it initialises the card: pin 240 MHz (power_save.h backs off while rec_cpu_pin > 0)
   rec_cpu_pin++; unsigned f0 = getCpuFrequencyMhz(); if (f0 < 240) { setCpuFrequencyMhz(240); delay(20); }
   Serial.printf("[sd] mount start: cpu was %u MHz, internal free %uK, largest DMA block %uK\n", f0, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
@@ -288,12 +326,14 @@ extern "C" bool rec_sd_ready() {   // v34: also notices a card that was pulled/r
 // again; then re-points the recorder at SD or internal flash. Never formats. Refused while recording, saving or playing music from the card.
 bool rec_sd_remount(char *o, size_t n) {
   if (rec.state != REC_IDLE || rec_writer_alive || rec_playing || music_active()) { snprintf(o, n, "Busy - stop recording/music first"); return false; }
+  xSemaphoreTakeRecursive(sd_mtx(), portMAX_DELAY);   // v50: no other task may mount/unmount meanwhile
   SD_MMC.end(); sd_ok = false; sd_failed = false; sd_fellback = false; rec.sd[0] = 0;
   sd_ok = sd_mount_try();   // true only if the card mounted AND passed the 8 KB write/read-back test (else rec.sd says why)
   mount_storage();          // re-points the recorder (SD or flash) and refreshes the free/total cache
   if (!sd_ok && !rec.sd[0]) snprintf(rec.sd, sizeof rec.sd, "No SD card");
   snprintf(o, n, "%s", rec.sd);
   Serial.printf("[sd] remount: %s\n", o);
+  xSemaphoreGiveRecursive(sd_mtx());
   return sd_ok;
 }
 
