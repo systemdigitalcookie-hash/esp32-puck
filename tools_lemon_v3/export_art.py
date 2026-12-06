@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Lemonade v3 art exporter: runs the pixel-art generators in this folder (one master palette, one outline rule, one shading rule) and writes
+../sketch-ota/puck_ota/lemon_art3.h : indexed sprites (4-bit with a local palette when <= 15 colours, else 8-bit global palette index),
+the master palette, the 3x5 / 5x7 text fonts and the stand / place tables.  Usage: python3 export_art.py [out.h]   (needs numpy + Pillow)"""
+import sys, os, re
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+from pxlib import *
+import people, icons, stands, places, extras, scene, gear
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sketch-ota', 'puck_ota', 'lemon_art3.h')
+ents = []      # (cname, w, h, ax, ay, bpp, pal list, data bytes)
+total = {'bytes': 0}
+def add(cname, g, ax=0, ay=0):
+    """g: G; (ax, ay): anchor point in g's own coordinates (kept after trimming)."""
+    t, x0, y0 = g.trim()
+    cols = sorted(set(int(v) for v in np.unique(t.a) if v))
+    if len(cols) <= 15:
+        bpp = 4; lut = {c: i + 1 for i, c in enumerate(cols)}; pal = cols
+        rows = []
+        for y in range(t.h):
+            row = [lut.get(int(v), 0) for v in t.a[y]]
+            if len(row) % 2: row.append(0)
+            rows += [row[i] << 4 | row[i + 1] for i in range(0, len(row), 2)]
+        data = bytes(rows)
+    else:
+        bpp = 8; pal = []; data = bytes(int(v) for v in t.a.flatten())
+    ents.append((cname, t.w, t.h, ax - x0, ay - y0, bpp, pal, data, g.w, g.h)); total['bytes'] += len(data) + len(pal) + 8
+    return cname
+
+def feet_of(g): ys = np.where(g.a.any(axis=1))[0]; return int(ys[-1])
+PORDER = [('kid', 'KID'), ('jogger', 'JOG'), ('office', 'OFFICE'), ('granny', 'GRAN'), ('tourist', 'TOUR'), ('fan', 'FAN'), ('student', 'STUD'), ('parent', 'PARENT'), ('shopper', 'SHOP'), ('surfer', 'SURF')]   # = LM_T_* order
+KINDS = ('stand', 'walkA', 'walkB', 'sip', 'happy', 'grumpy')
+groups = {}
+def grp(name, n): groups[name] = (n, total['bytes'])
+b0 = total['bytes']; stat = {}
+def mark(k): stat[k] = total['bytes'] - b0; globals()['b0'] = total['bytes']
+
+pers = []
+for nm, tag in PORDER:
+    row = []
+    for k in KINDS:
+        fr = scene.PERS[nm][0][k]; row.append(add('pers_%s_%s' % (nm, k), fr, scene.cx_of(fr), feet_of(fr)))
+    pers.append(row)
+mark('personas')
+heads = [[add('head_%s_%s' % (nm, ps), extras.head(nm, ps)) for ps in ('happy', 'grumpy')] for nm, _ in PORDER]
+mark('heads')
+vend = []
+for v in ('v1', 'v2', 'v3'):
+    if v not in scene.VENDOR:
+        gr, spec, lr, _ = people.vendor('org', 'org', 'sk2', 'hblk')
+        scene.VENDOR[v] = {k: people.render(people.pose(gr, k, lr), spec) for k in ('stand', 'happy', 'sip')}
+    vend.append([add('vend_%s_%s' % (v, k), scene.VENDOR[v][k], scene.cx_of(scene.VENDOR[v][k]), feet_of(scene.VENDOR[v][k])) for k in ('stand', 'happy', 'sip')])
+mark('vendors')
+stb, stf, stinfo = [], [], []
+for t in range(4):
+    b, f, W, H, top = stands.build(t); stb.append(add('stand%d_back' % t, b, W // 2, H)); stf.append(add('stand%d_front' % t, f, W // 2, H)); stinfo.append((W, H, top))
+mark('stands')
+bd = [add('bd%d' % i, places.place(i)) for i in range(6)]
+mark('backdrops')
+gt = [add('gt%d' % i, places.ground(i)) for i in range(6)]
+mark('ground')
+I = {}
+def ic(name, g, ax=0, ay=0): I[name] = add('ic_' + name, g, ax, ay)
+ic('sun24', icons.sun(24)); ic('sun30', icons.sun(30)); ic('sun14', icons.sun(14)); ic('sun12', icons.sun(12))
+ic('cloud28', icons.cloud()); ic('cloud18', icons.cloud(18, 9)); ic('cdark28', icons.cloud_dark()); ic('cdark18', icons.cloud_dark(18, 9)); ic('puddle', icons.puddle())
+ic('lock', icons.lock()); ic('check', icons.check()); ic('star', icons.star()); ic('starg', icons.star('gry'))
+for c in ('red', 'blu', 'lem'): ic('flag_' + c, icons.flag(c))
+ic('confetti', icons.confetti()); ic('truck', icons.truck())
+for k in range(4): ic('coin%d' % k, icons.coin_spin(k))
+for c in ('red', 'lem', 'blu', 'pnk'): ic('balloon_' + c, extras.balloon(c))
+ic('sign_surf', stands.sign('SURF', 22, 'blu')); ic('sign_sale', stands.sign('SALE', 26, 'red'))
+ic('glass', icons.glass(4)); ic('pitcher', icons.pitcher_s())
+for k in range(6): ic('place%d' % k, extras.place_icon(k))
+MINI = ('lemon', 'sugar', 'ice', 'cup', 'bag', 'clip', 'star', 'coin', 'gear', 'heart')
+for m in MINI: ic('mini_' + m, extras.mini(m))
+ic('stand_ico', gear.stand_ico())
+for nm in ('cooler', 'fridge', 'icemaker', 'juicer', 'flyers', 'radio', 'megaphone'): ic(nm, getattr(gear, nm)())
+ic('juicer2', gear.juicer(True))
+BUB = ('heart', 'coin', 'x', 'clock', 'price', 'weak', 'warm', 'sour', 'sweet', 'icy', 'rival')
+for k in BUB: ic('bub_' + k, gear.bubble(k))
+mark('icons+props')
+
+# ---------------------------------------------------------------- write the header
+pal_rgb = ', '.join('0x%02X%02X%02X' % tuple(int(v) for v in RGB[i]) for i in range(len(NAMES)))
+L = []
+L.append('// GENERATED by tools_lemon_v3/export_art.py - do not edit.  Lemonade v3 pixel art (original, see THIRD_PARTY.md): %d sprites, ~%.1f KB of flash.' % (len(ents), total['bytes'] / 1024))
+L.append('#pragma once\n#include <stdint.h>\n')
+L.append('typedef struct { uint8_t w, h, bpp, n; int8_t ax, ay; uint8_t ow, oh; const uint8_t *pal; const uint8_t *px; } LpImg;   // bpp 4: nibble v>=1 -> pal[v-1] (master palette index); bpp 8: byte = master palette index; 0 = transparent')
+L.append('#define LP_NPAL %d\nstatic const uint32_t LP_RGB[LP_NPAL] = {%s};' % (len(NAMES), pal_rgb))
+L.append('enum {' + ', '.join('LPC_%s = %d' % (n, i) for i, n in enumerate(NAMES)) + '};')
+for (cname, w, h, ax, ay, bpp, pal, data, ow, oh) in ents:
+    assert w * h <= 18000 and ow < 256 and oh < 256, cname
+    L.append('static const uint8_t lpd_%s[] = {%s};' % (cname, ','.join(str(b) for b in data)))
+    if bpp == 4: L.append('static const uint8_t lpp_%s[] = {%s};' % (cname, ','.join(str(b) for b in pal)))
+    L.append('static const LpImg lp_%s = {%d, %d, %d, %d, %d, %d, %d, %d, %s, lpd_%s};' % (cname, w, h, bpp, len(pal), ax, ay, ow, oh, 'lpp_' + cname if bpp == 4 else 'NULL', cname))
+L.append('static const LpImg *const LP_PERS[10][6] = {' + ', '.join('{' + ', '.join('&lp_' + c for c in row) + '}' for row in pers) + '};   // [LM_T_*][stand, walkA, walkB, sip, happy, grumpy]; anchor = (centre x, feet)')
+L.append('static const LpImg *const LP_HEAD[10][2] = {' + ', '.join('{' + ', '.join('&lp_' + c for c in row) + '}' for row in heads) + '};   // [type][happy, grumpy]')
+L.append('static const LpImg *const LP_VEND[3][3] = {' + ', '.join('{' + ', '.join('&lp_' + c for c in row) + '}' for row in vend) + '};   // [owner, server, host][stand, happy, sip]')
+L.append('static const LpImg *const LP_STB[4] = {' + ', '.join('&lp_' + c for c in stb) + '}, *const LP_STF[4] = {' + ', '.join('&lp_' + c for c in stf) + '};   // stand tiers: back / front layer, anchor = (centre, feet)')
+L.append('static const uint8_t LP_ST_W[4] = {%s}, LP_ST_H[4] = {%s}, LP_ST_TOP[4] = {%s};' % tuple(', '.join(str(s[i]) for s in stinfo) for i in range(3)))
+L.append('static const LpImg *const LP_BD[6] = {' + ', '.join('&lp_' + c for c in bd) + '};   // backdrops in ART order: school, park, office, beach, mall, stadium')
+L.append('static const LpImg *const LP_GT[6] = {' + ', '.join('&lp_' + c for c in gt) + '};   // 16x16 ground tiles, same order')
+L.append('static const LpImg *const LP_PLACE[6] = {' + ', '.join('&lp_ic_place%d' % k for k in range(6)) + '};')
+L.append('static const LpImg *const LP_BUB[11] = {' + ', '.join('&lp_ic_bub_' + k for k in BUB) + '};   // heart, coin, x, clock, price, weak, warm, sour, sweet, icy, rival')
+L.append('typedef struct { uint8_t hi, base, sh; } LpRamp;')
+for rn, (a_, b_, c_) in RAMP.items(): L.append('static const LpRamp LPR_%s = {%d, %d, %d};' % (rn, a_, b_, c_))
+# fonts
+f35 = dict(F35); f57 = {}
+for ch in '0123456789$.,-+: x%': f57[ch] = ''.join(people_row for people_row in __import__('pxlib')._g57(ch))
+L.append('typedef struct { char c; const char *bits; } LpGlyph;')
+L.append('static const LpGlyph LP_F35[] = {' + ', '.join('{\'%s\', "%s"}' % (c.replace("'", "\\'").replace('\\', '\\\\') if c != "'" else "\\'", b) for c, b in f35.items()) + '};   // 3x5, row-major, X = lit')
+L.append('static const LpGlyph LP_F57[] = {' + ', '.join('{\'%s\', "%s"}' % (c, b) for c, b in f57.items()) + '};   // 5x7')
+L.append('#define LP_NF35 %d\n#define LP_NF57 %d' % (len(f35), len(f57)))
+open(OUT, 'w').write('\n'.join(L) + '\n')
+print('wrote %s: %d sprites, %.1f KB sprite data' % (OUT, len(ents), total['bytes'] / 1024))
+for k, v in stat.items(): print('  %-12s %6.1f KB' % (k, v / 1024))

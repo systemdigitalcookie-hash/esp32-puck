@@ -43,7 +43,7 @@ static void play_morning(LmSave *g, int st) {
   }
   tune(g, st);
   int loc = lm_open_loc(g), bp = st == ST_LAZY ? 150 : base_price(g, loc);
-  int pr = st == ST_CHEAP ? bp * 62 / 100 : st == ST_PREMIUM ? bp * 88 / 100 : bp * 78 / 100;
+  int pr = st == ST_CHEAP ? bp * 52 / 100 : st == ST_PREMIUM ? bp * 78 / 100 : bp * 64 / 100;
   if (st != ST_LAZY && g->rival_days && g->rival_loc == loc && st != ST_PREMIUM && pr > g->rival_price) pr = g->rival_price;
   g->price = (uint16_t)LM_CLAMP(pr, 50, 600);
   int exp = lm_expected_customers(g);
@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
     CHECK(lm_taste_t(sweet, 26, LM_T_KID).score > lm_taste_t(sweet, 26, LM_T_JOG).score, "kids like it sweeter than joggers");
     CHECK(lm_taste_t(tart, 26, LM_T_JOG).score > lm_taste_t(tart, 26, LM_T_GRAN).score, "joggers like it tart, grandparents do not");
     uint8_t w[3] = {0, 0, 0}; CHECK(lm_taste_t(w, 30, LM_T_KID).score < 60, "water is bad"); }
-  { LmSave g; lm_new(&g, 2026); CHECK(g.cash == 4000 && g.magic == LM_MAGIC3, "start cash"); CHECK(lm_buy(&g, LM_LEMON, 0) && g.cash == 4000 - 300 && g.stock[0] == 12 && g.lem_b[0] == 12, "buy lemon pack");
+  { LmSave g; lm_new(&g, 2026); CHECK(g.cash == 4000 && g.magic == LM_MAGIC4, "start cash"); CHECK(lm_buy(&g, LM_LEMON, 0) && g.cash == 4000 - 300 && g.stock[0] == 12 && g.lem_b[0] == 12, "buy lemon pack");
     CHECK(lm_min_cost(LM_ICE, 60, 999) == 200, "min cost ice 60 (50+50 = $2.00)"); CHECK(lm_store_cap(&g) == LM_STORE_CAP[0], "cart storage"); }
   // --- storage: purchases beyond capacity are blocked
   { LmSave g; lm_new(&g, 5); g.cash = 1000000; int n = 0; while (lm_buy(&g, LM_LEMON, 2)) n++;
@@ -87,14 +87,23 @@ int main(int argc, char **argv) {
   { LmSaveV1 o; memset(&o, 0, sizeof o); o.magic = LM_MAGIC1; o.cash = 12345; o.lifetime = 99999; o.day = 20; o.stock[0] = 7; o.price = 175; o.recipe[0] = 5; o.up[LM_STAND] = 2; o.up[LM_FRIDGE] = 1;
     o.staff = 1; o.ads = 2; o.loc = 2; o.unlocked = 7; o.won = 1; o.best_days = 22; o.sat[2] = 0.8f; o.pop[1] = 0.6f;
     LmSave g; lm_migrate_v1(&o, &g);
-    CHECK(g.magic == LM_MAGIC3 && g.cash == 12345 && g.lifetime == 99999 && g.day == 20 && g.stock[0] == 7 && g.lem_b[0] == 7 && g.price == 175 && g.recipe[0] == 5, "v1 migrate core fields");
+    CHECK(g.magic == LM_MAGIC4 && g.cash == 12345 && g.lifetime == 99999 && g.day == 20 && g.stock[0] == 7 && g.lem_b[0] == 7 && g.price == 175 && g.recipe[0] == 5, "v1 migrate core fields");
     CHECK(g.up[LM_STAND] == 2 && g.up[LM_FRIDGE] == 1 && g.staff == 1 && g.ads == 2 && g.loc == 2 && g.unlocked == 7, "v1 migrate upgrades/places");
     CHECK(g.won == 0 && g.best_days == 0 && g.sat[2] == 0.8f && g.pop[1] == 0.6f && g.sat[LM_STAD] == 0.5f && g.pend == 0xFF && g.rep > 0.2f, "v1 migrate goal reset + stadium neutral + rep");
     LmSaveV2 m; memset(&m, 0, sizeof m); m.magic = LM_MAGIC2; m.cash = 54321; m.day = 33; m.stock[0] = 40; m.stock[1] = 9; m.stock[3] = 120; m.up[LM_STAND] = 3; m.unlocked = 15; m.loc = 3; m.pend = 0xFF; m.best_profit = 4321;
-    for (int i = 0; i < LM_NLOC; i++) m.sat[i] = 0.6f;
+    for (int i = 0; i < 4; i++) m.sat[i] = 0.6f;
     lm_migrate_v2(&m, &g);
-    CHECK(g.magic == LM_MAGIC3 && g.cash == 54321 && g.day == 33 && g.stock[0] == 40 && g.lem_b[0] == 40 && g.lem_b[1] == 0 && g.best_profit == 4321 && g.loc == 3 && g.unlocked == 15, "v2 migrate, lemons fresh");
+    CHECK(g.magic == LM_MAGIC4 && g.cash == 54321 && g.day == 33 && g.stock[0] == 40 && g.lem_b[0] == 40 && g.lem_b[1] == 0 && g.best_profit == 4321 && g.loc == 3 && g.unlocked == 15, "v2 migrate, lemons fresh");
     CHECK(g.rep > 0.59f && g.rep < 0.61f && g.ev == 0 && g.rival_days == 0, "v2 migrate rep from places");
+    // LMN3 (v45..v52) -> LMN4 (v53): the four old places keep their slot, Beach / Mall start locked and neutral, regulars start at 128
+    { LmSaveV3 o3; memset(&o3, 0, sizeof o3); o3.magic = LM_MAGIC3; o3.cash = 77777; o3.day = 40; o3.loc = 2; o3.unlocked = 15; o3.up[LM_STAND] = 2; o3.price = 190; o3.rep = 0.7f;
+      for (int i = 0; i < 4; i++) { o3.sat[i] = 0.5f + 0.1f * i; o3.pop[i] = 0.4f + 0.1f * i; } o3.ev = LM_EV_FEST; o3.ev_loc = 3; o3.stock[0] = 12; o3.lem_b[1] = 12; o3.pend = 3; o3.last_pk[0][1] = 2;
+      LmSave g4; lm_migrate_v3(&o3, &g4);
+      CHECK(g4.magic == LM_MAGIC4 && g4.cash == 77777 && g4.day == 40 && g4.loc == 2 && g4.unlocked == 15 && g4.up[LM_STAND] == 2 && g4.price == 190 && g4.rep == 0.7f, "v3 -> v4 core fields");
+      CHECK(g4.sat[3] == o3.sat[3] && g4.pop[2] == o3.pop[2] && g4.sat[LM_BEACH] > 0.5f && g4.sat[LM_MALL] < 0.9f && g4.psat[LM_MALL][LM_T_SHOP] == 128 && g4.psat[0][0] == 128, "v3 -> v4 places + regulars");
+      CHECK(g4.ev == LM_EV_FEST && g4.ev_loc == 3 && g4.pend == 3 && g4.lem_b[1] == 12 && g4.last_pk[0][1] == 2 && sizeof(LmSave) == 236, "v3 -> v4 event, pending place, stock ages, packs");
+      printf("save sizes: LMN3 %d B -> LMN4 %d B\n", (int)sizeof(LmSaveV3), (int)sizeof(LmSave)); }
+
     printf("save sizes: v1 %d B, v2 %d B, v3 %d B\n", (int)sizeof(LmSaveV1), (int)sizeof(LmSaveV2), (int)sizeof(LmSave)); }
   { LmSave g; lm_new(&g, 3); CHECK(lm_up_price(&g, LM_STAND) == 6000, "stand $60"); g.up[LM_STAND] = 1; CHECK(lm_up_price(&g, LM_STAND) == 22000, "kiosk $220");
     g.up[LM_STAND] = 2; CHECK(lm_up_price(&g, LM_STAND) == 60000, "booth $600"); g.up[LM_STAND] = 3; CHECK(!lm_up_buy(&g, LM_STAND), "booth is max"); }

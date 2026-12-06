@@ -8,10 +8,13 @@
   characters on those fonts. Unused LVGL widgets are off in lv_conf.h (marked v46); turn one on if a screen needs it.
 - Never print or commit secrets.h; headset_img.h / melody_img.h are personal gitignored assets that must exist on the build box (HAVE_HEADSET).
 - Tests: `gcc -O2 tests/xq_test.c && ./a.out`, same for tests/pk_test.c. Icons: `python3 tools_icons.py` -> games_icons.h.
-- Lemonade Stand art (v42+): `python3 tools_lemon_sprites.py` redraws `art/lemon/*.png` and writes `sketch-ota/puck_ota/lemon_sprites.h` (4-bit indexed, ~175 KB flash;
-  set LEMON_ART_FONT if Montserrat is elsewhere). Rules + balance test: `gcc -O2 tests/lemon_test.c -lm && ./a.out` (save magic LMN3 since v45; LMN2/LMN1 files migrate with backups
-  /games/lemon_v2.bak / lemon_v1.bak; `./a.out <seed> <balanced|cheap|premium|overstock|lazy>` prints one run day by day).
-  Lemon sims: `tests/sim/run.sh lemon check|shots|soak|fuzz <seed>|migrate1|migrate2`; renders: `python3 tests/sim/sheet.py tests/sim/work/out <sheet.png> [--hit]`.
+- Lemonade Stand art (v54, pixel-art rebuild): `python3 tools_lemon_v3/export_art.py` (needs numpy + Pillow) redraws everything and writes `sketch-ota/puck_ota/lemon_art3.h` (indexed
+  sprites, 4-bit with a local palette <=15 colours or 8-bit global index, ~87 KB flash). `lemon_px.h` decodes and blits them; `game_lemon.h` paints each screen into ONE 360x360 RGB565
+  PSRAM canvas (immediate mode: cards, plates, sprites on a 2x2 px grid) with Montserrat labels and invisible hit objects on top, and composes the day scene on a 180x180 index grid.
+  Never use lv_img zoom on indexed images (garbled). Rules + balance: `gcc -O2 -w tests/lemon_test.c -lm && ./a.out`,
+  `gcc -O2 -w tests/lemon_balance.c -lm && ./a.out` (six places, ten personas; save magic LMN4; LMN3/LMN2/LMN1 files migrate with .bak copies /games/lemon_v3.bak, _v2, _v1).
+  Lemon sims: `tests/sim/run.sh lemon check|shots|soak|fuzz <seed>|migrate1|migrate2|migrate3`; renders: `python3 tests/sim/sheet.py tests/sim/work/out <sheet.png> [--hit]`.
+  Every screen must keep hit areas inside the 150 px circle (the sim checks the REAL corners; the mock replica was not enough).
 - REQUIRED before every release that adds or changes a screen, game or feature: the edge-tap check. The round CST816 panel is unreliable near the rim,
   so every tappable control needs its whole hit area (box + ext_click_area) inside a 150 px circle around (180,180) and a hit area >= 44x44 px
   (grow small art with `lv_obj_set_ext_click_area`). Rule + checker: `sketch-ota/puck_ota/ui_safe_tap.h` (`ui_safe_tap_check()`, debug overlay

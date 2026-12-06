@@ -42,7 +42,7 @@
 
 # Original artwork (not third party)
 
-- Lemonade Stand v2 sprites (`sketch-ota/puck_ota/lemon_sprites.h`, sources in `art/lemon/*.png`): original pixel art (including the v45 complaint bubbles and event / storage icons) drawn in code by
-  `tools_lemon_sprites.py` + `tools_lemon_art/*.py` for this project; nothing is traced or copied from any game. The only outside input is the
-  Montserrat font (SIL Open Font License 1.1, the same family LVGL ships), used at build time to letter the shop signs ("LEMONADE", "LEMON").
-  `tools_png2lvgl4.py` converts PNGs to LVGL 4-bit indexed C arrays.
+- Lemonade Stand v3 art (`sketch-ota/puck_ota/lemon_art3.h`, drawn by `lemon_px.h`): original pixel art (six places, ten customer types, stands, gear, staff, icons, bubbles, a 3x5 pixel
+  display font) drawn in code by `tools_lemon_v3/*.py` for this project (run `python3 tools_lemon_v3/export_art.py`); nothing is traced or copied from any game, character or
+  brand. One 60-colour palette, one outline rule and one shading rule are shared by every sprite. Body text on the screens uses the Montserrat font that ships with LVGL
+  (SIL Open Font License 1.1). `tools_png2lvgl4.py` is still used by other apps and converts PNGs to LVGL 4-bit indexed C arrays.

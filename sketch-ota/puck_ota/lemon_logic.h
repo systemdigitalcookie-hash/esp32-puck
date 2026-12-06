@@ -29,6 +29,8 @@
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 // Money is integer cents. One logic tick = 100 ms of game time.
+// v3 (v53): six locations (School gate, Park, Office plaza, Stadium, Beach, Mall), ten customer types, weekday/weekend + weather + AM/noon/PM shape per place,
+// place events with a persona boost, per-persona regulars (psat) and the LMN4 save. LMN1 / LMN2 / LMN3 files migrate in lm_migrate_v1 / v2 / v3.
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -38,12 +40,14 @@
 
 enum { LM_LEMON = 0, LM_SUGAR, LM_ICE, LM_CUP, LM_NITEMS };
 enum { LM_FRIDGE = 0, LM_ICEMAKER, LM_BLENDER, LM_STAND, LM_NUP };
-enum { LM_NEIGH = 0, LM_PARK, LM_DOWN, LM_STAD, LM_NLOC };
+enum { LM_NEIGH = 0, LM_PARK, LM_DOWN, LM_STAD, LM_BEACH, LM_MALL, LM_NLOC };   // indices 0..3 keep their LMN3 meaning (School = old Suburbs, Office = old Downtown) so old saves line up
+#define LM_SCHOOL LM_NEIGH
+#define LM_OFFICE LM_DOWN
 enum { LM_SUNNY = 0, LM_CLOUDY, LM_RAINY };
 enum { LM_K_BOUGHT = 0, LM_K_PRICE, LM_K_PASSED, LM_K_SOLDOUT, LM_K_ABANDONED, LM_K_RIVAL };
 enum { LM_I_BUY = 0, LM_I_PRICE, LM_I_PASSED, LM_I_RIVAL };
 enum { LM_C_WEAK = 0, LM_C_WARM, LM_C_SOUR, LM_C_SWEET, LM_C_ICY, LM_NCOMPLAINT };
-enum { LM_T_KID = 0, LM_T_JOG, LM_T_OFFICE, LM_T_GRAN, LM_T_TOUR, LM_T_FAN, LM_NTYPE };
+enum { LM_T_KID = 0, LM_T_JOG, LM_T_OFFICE, LM_T_GRAN, LM_T_TOUR, LM_T_FAN, LM_T_STUD, LM_T_PARENT, LM_T_SHOP, LM_T_SURF, LM_NTYPE };   // 0..5 = the v45 types
 enum { LM_EV_NONE = 0, LM_EV_HEAT, LM_EV_RIVAL, LM_EV_INSPECT, LM_EV_FEST, LM_NEV };
 
 #define LM_START_CASH 4000      // $40.00
@@ -66,24 +70,52 @@ typedef struct { uint8_t label, temp, traffic; } LmWx;
 static const LmWx LM_WX[4] = {{LM_SUNNY, 32, 48}, {LM_CLOUDY, 23, 40}, {LM_RAINY, 18, 32}, {LM_SUNNY, 28, 44}};
 static const char *LM_WX_NAME[3] = {"Sunny", "Cloudy", "Rainy"};
 
-typedef struct { const char *name; uint16_t rent, move; float traffic, budget; uint8_t patience, arrival, days; uint16_t revenue; float sat; uint8_t rain_pct; } LmLoc;
+typedef struct { const char *name; uint16_t rent, move; float traffic, budget; uint8_t patience, arrival, days; uint16_t revenue; float sat; uint8_t rain_pct;
+                 uint8_t cloud_pct, heat_pct, wkday_pct, wkend_pct; uint8_t per_pct[3]; } LmLoc;   // v3: weather + weekday/weekend + AM/noon/PM traffic shape
 static const LmLoc LM_LOC[LM_NLOC] = {
-  {"Suburbs", 0, 0, 1.0f, 1.0f, 18, 5, 0, 0, 0.0f, 45},
-  {"Park", 300, 150, 1.25f, 1.0f, 24, 5, 3, 4500, 0.55f, 8},
-  {"Downtown", 800, 400, 1.5f, 1.25f, 12, 3, 7, 14000, 0.62f, 65},
-  {"Stadium", 1500, 700, 1.9f, 1.15f, 14, 3, 12, 28000, 0.65f, 40},
+  //  name              rent move traffic budget pat arr days revenue sat   rain cloud heat wkday wkend  AM  Noon  PM
+  {"School gate",         0,   0, 1.00f, 0.90f, 20, 5,  0,     0, 0.00f,  70, 100,  95, 125,  30,  { 120,  70, 150 }},
+  {"Park",              300, 150, 1.25f, 1.00f, 24, 5,  3,  4500, 0.55f,  15,  90, 100,  85, 180,  { 100, 100, 100 }},
+  {"Office plaza",      800, 400, 1.50f, 1.15f, 12, 3,  7, 14000, 0.62f,  70, 100, 100, 118,  30,  {  80, 190,  70 }},
+  {"Stadium",          1500, 700, 1.60f, 1.15f, 14, 3, 12, 28000, 0.65f,  60, 100, 105,  65, 120,  {  40,  80, 170 }},
+  {"Beach",             600, 250, 1.20f, 1.10f, 22, 4,  5,  9000, 0.58f,  10,  50, 165,  80, 150,  { 110, 130,  60 }},
+  {"Mall",             1400, 500, 1.50f, 1.30f, 16, 3, 10, 20000, 0.64f, 125, 100,  95, 100, 125,  {  50, 100, 150 }},
 };
 // v45: six customer types (the sprites): preferred / max price, patience, taste offsets and how hard price and recipe hit them
-typedef struct { const char *name; uint16_t pref, max; uint8_t patience; int8_t sweet, ice; uint8_t elastic, picky; } LmType;
+typedef struct { const char *name; uint16_t pref, max; uint8_t patience; int8_t sweet, ice; uint8_t elastic, picky, sweet_pen, sour_pen; uint8_t peak[3]; } LmType;
+// sweet_pen / sour_pen: how hard "too sweet" / "too sour" hit this persona (percent). peak: relative demand in the morning / noon / evening period.
 static const LmType LM_TYPE[LM_NTYPE] = {
-  {"Kid", 95, 175, 45, 1, 0, 150, 70},          // sweet tooth, pocket money
-  {"Jogger", 135, 245, 55, -1, 1, 100, 100},    // tart and icy
-  {"Office worker", 200, 360, 30, 0, 1, 50, 150},  // pays well, impatient, picky
-  {"Grandparent", 115, 205, 100, 1, -1, 125, 90},  // sweeter, not too icy, patient
-  {"Tourist", 175, 320, 70, 1, 0, 70, 80},      // generous, likes it sweet
-  {"Fan", 145, 270, 40, 0, 2, 95, 100},         // wants it ice cold, hates queues
+  //  name            pref  max pat swt ice elas pick swP soP   AM  Noon  PM
+  {"Kid",              95, 175, 45,  3, -1, 150,  70,  70, 160, {  90,  60, 150 }},   // sugar rush, pocket money, hates sour, no brain freeze
+  {"Jogger",          135, 245, 55, -3,  1, 100, 100, 140,  60, { 150,  50, 120 }},   // tart and icy, hates syrupy
+  {"Office worker",   200, 360, 30, -1,  1,  50, 150, 110, 110, {  80, 160,  60 }},   // pays well, impatient, picky, lunch crowd
+  {"Grandparent",     115, 205,100,  2, -3, 125,  90,  80, 140, { 130,  90,  80 }},   // sweeter, never too icy, patient
+  {"Tourist",         175, 320, 70,  1,  0,  70,  80,  90, 100, {  60, 130, 110 }},   // generous, likes it a bit sweet
+  {"Fan",             190, 320, 40,  0,  3,  80, 100, 100, 100, {  20,  80, 200 }},   // stadium prices, ice cold, hates queues, evening
+  {"Student",         120, 210, 50,  2,  1, 130,  85,  80, 110, {  70, 130, 100 }},   // iced and sweet, broke, breaks and after class
+  {"Parent",          150, 270, 80,  0, -2,  85, 100, 100, 100, { 120,  70, 110 }},   // buys for the family: not too icy, fair price
+  {"Shopper",         190, 330, 60,  2,  1,  75, 110,  90, 120, {  40, 110, 150 }},   // treats herself, sweet and cold, afternoon
+  {"Surfer",          150, 260, 85, -1,  4,  95,  70, 100,  70, { 130, 100,  70 }},   // easy-going, tart, wants it freezing
 };
-static const uint8_t LM_TYPE_W[LM_NLOC][LM_NTYPE] = {{30, 15, 5, 35, 5, 10}, {25, 35, 5, 15, 15, 5}, {5, 10, 50, 10, 20, 5}, {10, 5, 10, 5, 10, 60}};
+//                                          KID JOG OFF GRN TOUR FAN STUD PAR SHOP SURF
+static const uint8_t LM_TYPE_W[LM_NLOC][LM_NTYPE] = {
+  /* School gate  */ {28,  2,  2, 12,  0,  0, 30, 22,  4,  0},
+  /* Park         */ {12, 32,  4, 16,  8,  0,  6, 18,  4,  0},
+  /* Office plaza */ { 0,  8, 58,  2,  6,  0, 10,  0, 16,  0},
+  /* Stadium      */ { 4,  4, 10,  2,  6, 50, 10, 12,  2,  0},
+  /* Beach        */ {10, 10,  0,  4, 26,  0,  4, 16,  0, 30},
+  /* Mall         */ { 6,  0,  6, 12, 12,  0, 18, 16, 30,  0},
+};
+// place events (replace the generic festival): traffic multiplier by period + the persona it pulls in
+typedef struct { const char *name; float per[3]; uint8_t boost; float boost_w; } LmPlaceEv;
+static const LmPlaceEv LM_PEV[LM_NLOC] = {
+  {"Sports day",     {1.4f, 2.2f, 1.2f}, LM_T_KID,   1.8f},
+  {"Park festival",  {1.1f, 1.8f, 2.2f}, LM_T_PARENT, 1.5f},
+  {"Lunch rush",     {1.0f, 2.8f, 0.9f}, LM_T_OFFICE, 1.3f},
+  {"Match day",      {0.9f, 1.7f, 3.8f}, LM_T_FAN,   2.2f},
+  {"Surf contest",   {1.6f, 2.0f, 1.2f}, LM_T_SURF,  1.8f},
+  {"Weekend sale",   {1.1f, 1.7f, 2.2f}, LM_T_SHOP,  1.6f},
+};
 // equipment: fridge keeps 50% / 100% of leftover ice and keeps ants out of the sugar; ice maker +60/+120 free ice at opening;
 // juicer 1 / 2 ticks faster service; stand tiers Cart -> Stand -> Kiosk -> Lemon Booth (footfall bonus, more storage)
 static const uint16_t LM_UP_PRICE[LM_NUP][3] = {{900, 1700, 0}, {1200, 2200, 0}, {1400, 2600, 0}, {44999, 65535, 65535}};
@@ -99,12 +131,34 @@ static const uint16_t LM_ADS_COST[3] = {0, 220, 550}; static const float LM_ADS_
 // daily news: index = ((day-1)*7) % 9; factor applies to the listed locations (bitmask)
 typedef struct { const char *text; uint8_t locs; float factor; } LmNews;
 static const LmNews LM_NEWS[9] = {
-  {"Ordinary day in town", 0, 1.0f}, {"Fair at the Park today!", 1 << LM_PARK, 1.6f}, {"Hot drinks are out, cold ones are in", 0, 1.0f},
-  {"Home team loses again: quiet Stadium", 1 << LM_STAD, 0.6f}, {"Match day at the Stadium!", 1 << LM_STAD, 2.2f}, {"Quiet day around town", 0, 1.0f},
-  {"Roadworks Downtown: fewer walk-ins", 1 << LM_DOWN, 0.5f}, {"School break: families head to the Park", 1 << LM_PARK, 1.35f}, {"Cup final tonight! Stadium sold out", 1 << LM_STAD, 2.6f}};
-static const char *LM_EV_NAME[LM_NEV] = {"", "Heatwave", "Rival stand", "Health inspector", "Festival"};
+  {"Ordinary day in town", 0, 1.0f}, {"Fair at the Park today!", 1 << LM_PARK, 1.5f}, {"Hot drinks are out, cold ones are in", 0, 1.0f},
+  {"Cruise ship in: Beach is packed", 1 << LM_BEACH, 1.5f}, {"Roadworks by the Office plaza: fewer walk-ins", 1 << LM_DOWN, 0.55f}, {"Quiet day around town", 0, 1.0f},
+  {"Teacher training day: School gate is quiet", 1 << LM_SCHOOL, 0.45f}, {"Late-night opening at the Mall", 1 << LM_MALL, 1.4f}, {"Cup final tonight! Stadium sold out", 1 << LM_STAD, 2.4f}};
+static const char *LM_EV_NAME[LM_NEV] = {"", "Heatwave", "Rival stand", "Health inspector", "Place event"};
 
 // ---------------- state ----------------
+// exact LMN3 layout (v45..v51), kept for the migration
+typedef struct {
+  uint32_t magic;
+  uint32_t cash, lifetime, seed, best_days;   // cents; best_days = fewest days to reach the goal (0 = never)
+  uint16_t day, stock[LM_NITEMS], free_ice;
+  uint32_t val[LM_NITEMS];                    // money paid for the stock still on hand (weighted cost)
+  uint16_t price;                             // cents per cup
+  uint8_t recipe[3];                          // lemons / sugar per pitcher, ice cubes per cup
+  uint8_t up[LM_NUP], staff, ads, loc, pend, unlocked, won;
+  uint8_t fc_label[3], fc_temp[3];            // forecast for morning / noon / evening
+  float sat[4], pop[4];
+  int32_t best_profit;                        // v42: best single-day profit (cents)
+  // v45 (LMN3)
+  uint16_t lem_b[LM_LEMON_DAYS];              // lemons by age: [0] bought today ... [2] last day before the bin
+  uint16_t w_lem, w_sug;                      // last night's waste (spoiled lemons, sugar lost to ants) for the morning line
+  float rep;                                  // reputation 0..1, follows you between days and places
+  uint8_t ev, ev_loc, rival_days, rival_loc;  // tomorrow's event (announced in the morning) and a running rival stand
+  uint16_t rival_price;
+  uint8_t last_pk[LM_NITEMS][3], cur_pk[LM_NITEMS][3];   // packs bought yesterday / today ("same as yesterday")
+  uint8_t ev_res, pad[3];                     // last event result (1 award, 2 fine, 3 rained off) for the morning line
+} LmSaveV3;
+// LMN4: sat[] / pop[] grow to six places
 typedef struct {
   uint32_t magic;
   uint32_t cash, lifetime, seed, best_days;   // cents; best_days = fewest days to reach the goal (0 = never)
@@ -124,8 +178,10 @@ typedef struct {
   uint16_t rival_price;
   uint8_t last_pk[LM_NITEMS][3], cur_pk[LM_NITEMS][3];   // packs bought yesterday / today ("same as yesterday")
   uint8_t ev_res, pad[3];                     // last event result (1 award, 2 fine, 3 rained off) for the morning line
+  uint8_t psat[LM_NLOC][LM_NTYPE];            // v3: how each persona at each place rates your lemonade (0..255, 128 = neutral): regulars come back, unhappy ones skip you
 } LmSave;
-#define LM_MAGIC3 0x4C4D4E33u   // "LMN3" (v45+)
+#define LM_MAGIC4 0x4C4D4E34u   // "LMN4" (v53)
+#define LM_MAGIC3 0x4C4D4E33u   // "LMN3" (v45..v51)
 #define LM_MAGIC2 0x4C4D4E32u   // "LMN2" (v42, v43)
 #define LM_MAGIC1 0x4C4D4E31u   // "LMN1" (v31..v41)
 typedef struct {   // exact v31..v41 layout
@@ -134,7 +190,7 @@ typedef struct {   // exact v31..v41 layout
 } LmSaveV1;
 typedef struct {   // exact v42..v43 layout
   uint32_t magic; uint32_t cash, lifetime, seed, best_days; uint16_t day, stock[LM_NITEMS], free_ice; uint32_t val[LM_NITEMS]; uint16_t price;
-  uint8_t recipe[3]; uint8_t up[LM_NUP], staff, ads, loc, pend, unlocked, won; uint8_t fc_label[3], fc_temp[3]; float sat[LM_NLOC], pop[LM_NLOC];
+  uint8_t recipe[3]; uint8_t up[LM_NUP], staff, ads, loc, pend, unlocked, won; uint8_t fc_label[3], fc_temp[3]; float sat[4], pop[4];
   int32_t best_profit;
 } LmSaveV2;
 
@@ -143,6 +199,7 @@ typedef struct {
   uint32_t revenue, cost, rent, move, wages, ads, sat_total, melted;
   uint16_t complaints[LM_NCOMPLAINT];
   uint16_t hour[LM_HOURS];                    // cups sold per twelfth of the day (by visitor order)
+  uint16_t sold_t[LM_NTYPE], happy_t[LM_NTYPE];   // v3: cups sold / happy cups per persona
   uint16_t spoiled, ants;                     // v45: lemons thrown out / sugar lost tonight
   uint32_t waste;                             // value of that waste (cents), counted in profit
   int32_t fine;                               // inspector: >0 fine, <0 award (cents)
@@ -187,7 +244,10 @@ static void lm_roll_event(LmSave *g) {
   if (r < 0.08) { g->ev = LM_EV_HEAT; for (int i = 0; i < 3; i++) { g->fc_label[i] = LM_SUNNY; g->fc_temp[i] = (uint8_t)LM_CLAMP(g->fc_temp[i] + 8, 33, 40); } }
   else if (r < 0.15 && !g->rival_days) { g->ev = LM_EV_RIVAL; g->rival_days = 3; g->rival_loc = g->pend < LM_NLOC ? g->pend : g->loc; g->rival_price = (uint16_t)(90 + 10 * (int)(q * 5)); }
   else if (r < 0.22) g->ev = LM_EV_INSPECT;
-  else if (r < 0.31) { int n = 0, pick[LM_NLOC]; for (int i = 0; i < LM_NLOC; i++) if ((g->unlocked >> i) & 1) pick[n++] = i; g->ev = LM_EV_FEST; g->ev_loc = (uint8_t)pick[(int)(q * n) % n]; }
+  else if (r < 0.31) { int wt[LM_NLOC], tot = 0, wd = (g->day - 1) % 7;   // g->day is tomorrow here
+    for (int i = 0; i < LM_NLOC; i++) { wt[i] = 0; if (!((g->unlocked >> i) & 1)) continue; wt[i] = 2;
+      bool fit = i == LM_SCHOOL ? (wd >= 1 && wd <= 4) : i == LM_OFFICE ? (wd >= 1 && wd <= 3) : i == LM_STAD ? (wd >= 4) : (wd >= 5); if (fit) wt[i] = 6; tot += wt[i]; }
+    int roll = (int)(q * tot), pick = 0; while (pick < LM_NLOC - 1 && roll >= wt[pick]) roll -= wt[pick++]; g->ev = LM_EV_FEST; g->ev_loc = (uint8_t)pick; }
 }
 static void lm_forecast(LmSave *g) {   // three consecutive draws from the seed, then tomorrow's event
   for (int i = 0; i < 3; i++) { const LmWx *w = &LM_WX[(int)(lm_rnd(&g->seed) * 4)]; g->fc_label[i] = w->label; g->fc_temp[i] = w->temp; }
@@ -196,25 +256,42 @@ static void lm_forecast(LmSave *g) {   // three consecutive draws from the seed,
 static void lm_new(LmSave *g, uint32_t seed) {
   uint32_t best = g->best_days;
   memset(g, 0, sizeof *g);
-  g->magic = LM_MAGIC3; g->best_days = best; g->cash = LM_START_CASH; g->day = 1; g->seed = seed ? seed : 2026;
+  g->magic = LM_MAGIC4; g->best_days = best; g->cash = LM_START_CASH; g->day = 1; g->seed = seed ? seed : 2026;
   g->price = 150; g->recipe[0] = 6; g->recipe[1] = 3; g->recipe[2] = 2; g->unlocked = 1 << LM_NEIGH; g->pend = 0xFF; g->rep = 0.5f;
-  for (int i = 0; i < LM_NLOC; i++) { g->sat[i] = 0.5f; g->pop[i] = 0.5f; }
+  for (int i = 0; i < LM_NLOC; i++) { g->sat[i] = 0.5f; g->pop[i] = 0.5f; for (int k = 0; k < LM_NTYPE; k++) g->psat[i][k] = 128; }
   lm_forecast(g);
 }
-// LMN2 -> LMN3: same progress; existing lemons count as fresh, reputation starts from the places you know
-static void lm_migrate_v2(const LmSaveV2 *o, LmSave *g) {
+// LMN2 -> LMN3 (v45, unchanged behaviour on the 4 old places)
+static void lm_migrate_v2_to_v3(const LmSaveV2 *o, LmSaveV3 *g) {
   memset(g, 0, sizeof *g); memcpy(g, o, sizeof *o); g->magic = LM_MAGIC3;
-  g->lem_b[0] = g->stock[LM_LEMON]; g->pend = o->pend < LM_NLOC ? o->pend : 0xFF;
-  float s = 0; int n = 0; for (int i = 0; i < LM_NLOC; i++) if ((g->unlocked >> i) & 1) { s += g->sat[i]; n++; }
-  g->rep = n ? s / n : 0.5f; if (g->up[LM_STAND] > 3) g->up[LM_STAND] = 3;
-  int over = lm_store_used(g) - lm_store_cap(g); (void)over;   // overfull old stock is kept; it just blocks new buying until used
+  g->lem_b[0] = g->stock[LM_LEMON]; g->pend = o->pend < 4 ? o->pend : 0xFF;
+  float s_ = 0; int n = 0; for (int i = 0; i < 4; i++) if ((g->unlocked >> i) & 1) { s_ += g->sat[i]; n++; }
+  g->rep = n ? s_ / n : 0.5f; if (g->up[LM_STAND] > 3) g->up[LM_STAND] = 3;
 }
-// LMN1 -> LMN2: the Stadium starts neutral; the old goal ($500) differs, so best time and won flag reset
+// LMN3 -> LMN4: the four old places keep their slot (School = Suburbs, Office = Downtown); Beach and Mall start neutral and locked
+// (they unlock by the normal rules the next time a day ends); everything else is copied field by field.
+static void lm_migrate_v3(const LmSaveV3 *o, LmSave *g) {
+  memset(g, 0, sizeof *g);
+  g->magic = LM_MAGIC4; g->cash = o->cash; g->lifetime = o->lifetime; g->seed = o->seed; g->best_days = o->best_days; g->day = o->day;
+  memcpy(g->stock, o->stock, sizeof g->stock); g->free_ice = o->free_ice; memcpy(g->val, o->val, sizeof g->val); g->price = o->price;
+  memcpy(g->recipe, o->recipe, 3); memcpy(g->up, o->up, sizeof g->up); g->staff = o->staff; g->ads = o->ads; g->loc = o->loc < 4 ? o->loc : 0;
+  g->pend = o->pend < 4 ? o->pend : 0xFF; g->unlocked = o->unlocked & 15; g->won = o->won;
+  memcpy(g->fc_label, o->fc_label, 3); memcpy(g->fc_temp, o->fc_temp, 3);
+  float s_ = 0, p_ = 0; int n = 0;
+  for (int i = 0; i < 4; i++) { g->sat[i] = o->sat[i]; g->pop[i] = o->pop[i]; if ((o->unlocked >> i) & 1) { s_ += o->sat[i]; p_ += o->pop[i]; n++; } }
+  for (int i = 4; i < LM_NLOC; i++) { g->sat[i] = n ? s_ / n : 0.5f; g->pop[i] = n ? p_ / n : 0.5f; }   // new places inherit your average name
+  for (int i = 0; i < LM_NLOC; i++) for (int k = 0; k < LM_NTYPE; k++) g->psat[i][k] = 128;
+  g->best_profit = o->best_profit; memcpy(g->lem_b, o->lem_b, sizeof g->lem_b); g->w_lem = o->w_lem; g->w_sug = o->w_sug; g->rep = o->rep;
+  g->ev = o->ev == LM_EV_FEST && o->ev_loc >= 4 ? LM_EV_NONE : o->ev; g->ev_loc = o->ev_loc < 4 ? o->ev_loc : 0; g->rival_days = o->rival_days; g->rival_loc = o->rival_loc < 4 ? o->rival_loc : 0;
+  g->rival_price = o->rival_price; memcpy(g->last_pk, o->last_pk, sizeof g->last_pk); memcpy(g->cur_pk, o->cur_pk, sizeof g->cur_pk); g->ev_res = o->ev_res;
+}
+// LMN1 / LMN2 -> LMN3 -> LMN4 (the whole chain, so an old file still opens)
+static void lm_migrate_v2(const LmSaveV2 *o, LmSave *g) { LmSaveV3 m; lm_migrate_v2_to_v3(o, &m); lm_migrate_v3(&m, g); }
 static void lm_migrate_v1(const LmSaveV1 *o, LmSave *g) {
   LmSaveV2 m; memset(&m, 0, sizeof m); m.magic = LM_MAGIC2;
   m.cash = o->cash; m.lifetime = o->lifetime; m.seed = o->seed; m.best_days = 0; m.day = o->day; memcpy(m.stock, o->stock, sizeof m.stock); m.free_ice = o->free_ice;
   memcpy(m.val, o->val, sizeof m.val); m.price = o->price; memcpy(m.recipe, o->recipe, 3); memcpy(m.up, o->up, sizeof m.up);
-  m.staff = o->staff; m.ads = o->ads; m.loc = o->loc < LM_NLOC ? o->loc : 0; m.pend = 0xFF; m.unlocked = (uint8_t)(o->unlocked & 7) | 1; m.won = m.cash >= LM_GOAL;
+  m.staff = o->staff; m.ads = o->ads; m.loc = o->loc < 4 ? o->loc : 0; m.pend = 0xFF; m.unlocked = (uint8_t)(o->unlocked & 7) | 1; m.won = m.cash >= LM_GOAL;
   memcpy(m.fc_label, o->fc_label, 3); memcpy(m.fc_temp, o->fc_temp, 3);
   for (int i = 0; i < 3; i++) { m.sat[i] = o->sat[i]; m.pop[i] = o->pop[i]; }
   m.sat[LM_STAD] = 0.5f; m.pop[LM_STAD] = 0.5f;
@@ -223,18 +300,28 @@ static void lm_migrate_v1(const LmSaveV1 *o, LmSave *g) {
 }
 static const LmNews *lm_news(int day) { return &LM_NEWS[(uint32_t)((day - 1) * 7) % 9]; }
 static float lm_news_factor(int day, int loc) { const LmNews *n = lm_news(day); return (n->locs >> loc) & 1 ? n->factor : 1.0f; }
-static float lm_rain_factor(int loc, uint8_t label) { return label == LM_RAINY ? LM_LOC[loc].rain_pct / 100.0f : 1.0f; }
+static float lm_rain_factor(int loc, uint8_t label) { return label == LM_RAINY ? LM_LOC[loc].rain_pct / 100.0f : 1.0f; }   // kept for the old callers
+// v3: weather as the place sees it (rain, cloud cover, a heat bonus above 30C), the weekday (day 1 = Monday) and the AM/noon/PM shape of the place
+static float lm_wx_factor(int loc, uint8_t label, uint8_t temp) {
+  const LmLoc *l = &LM_LOC[loc];
+  float f = label == LM_RAINY ? l->rain_pct / 100.0f : label == LM_CLOUDY ? l->cloud_pct / 100.0f : 1.0f;
+  if (label == LM_SUNNY && temp >= 30) f *= l->heat_pct / 100.0f;
+  return f;
+}
+static int lm_weekday(int day) { return (day - 1) % 7; }                     // 0 Monday .. 6 Sunday
+static bool lm_weekend(int day) { return lm_weekday(day) >= 5; }
+static float lm_week_factor(int loc, int day) { return (lm_weekend(day) ? LM_LOC[loc].wkend_pct : LM_LOC[loc].wkday_pct) / 100.0f; }
 static float lm_open_rep(const LmSave *g, int loc) { return 0.5f * g->sat[loc] + 0.5f * g->rep; }
-static float lm_event_traffic(const LmSave *g, int loc) { return g->ev == LM_EV_FEST && g->ev_loc == loc ? 1.7f : 1.0f; }
-static int lm_single_traffic(const LmSave *g, int loc, uint8_t label, uint8_t temp) {
-  int v = lm_round(lm_traffic_base(label, temp) * LM_LOC[loc].traffic * lm_rain_factor(loc, label) * lm_news_factor(g->day, loc) * lm_event_traffic(g, loc) *
+static float lm_event_traffic(const LmSave *g, int loc, int per) { return g->ev == LM_EV_FEST && g->ev_loc == loc ? LM_PEV[loc].per[per] : 1.0f; }
+static int lm_single_traffic(const LmSave *g, int loc, int per, uint8_t label, uint8_t temp) {   // visitors for the WHOLE day at this period's conditions (the caller takes a third)
+  int v = lm_round(lm_traffic_base(label, temp) * LM_LOC[loc].traffic * lm_wx_factor(loc, label, temp) * lm_week_factor(loc, g->day) * LM_LOC[loc].per_pct[per] / 100.0f * lm_news_factor(g->day, loc) * lm_event_traffic(g, loc, per) *
                    (0.8f + 0.4f * g->pop[loc]) * (0.85f + 0.3f * g->rep) * LM_ADS_TRAFFIC[g->ads] * LM_TIER_TRAFFIC[g->up[LM_STAND] & 3]);
   return v < 1 ? 1 : v;
 }
 static int lm_open_loc(const LmSave *g) { return g->pend < LM_NLOC ? g->pend : g->loc; }
 static int lm_expected_customers(const LmSave *g) {
   int loc = lm_open_loc(g), t = 0;
-  for (int i = 0; i < 3; i++) t += lm_round(lm_single_traffic(g, loc, g->fc_label[i], g->fc_temp[i]) / 3.0);
+  for (int i = 0; i < 3; i++) t += lm_round(lm_single_traffic(g, loc, i, g->fc_label[i], g->fc_temp[i]) / 3.0);
   return t < 1 ? 1 : t;
 }
 static const char *LM_COMPLAINT[LM_NCOMPLAINT] = {"too weak", "too warm", "too sour", "too sweet", "too icy"};
@@ -249,13 +336,13 @@ static LmTaste lm_taste_t(const uint8_t *r, int temp, int type) {
   int iw = lm_ice_want(temp, type); t.pref_ice = (uint8_t)iw;
   int idev = r[2] - iw;
   if (idev < 0) pen[LM_C_WARM] = 20 * -idev * (temp >= 28 ? 2 : 1) / (temp >= 28 ? 1 : 2) + (temp >= 28 ? 5 : 0);
-  if (idev > 2) pen[LM_C_ICY] = 14 * (idev - 2) + (temp < 22 ? 10 : 0);
+  { int itol = LM_TYPE[type].ice < 0 ? 0 : 2; if (idev > itol) pen[LM_C_ICY] = 12 * (idev - itol) + (temp < 22 ? 10 : 0); }
   int dil = 10000 / (100 - 10 * r[2]);
   int conc = (4 * dil / 10) + 2 * (2 * dil / 10);
   if (conc - 10 * (2 * r[1] + r[0]) > 20) pen[LM_C_WEAK] = 55;
   int dev = (2 * r[1] - r[0]) - lm_sweet_want(temp, type);
-  if (dev > 1) pen[LM_C_SWEET] = 15 + 20 * (dev - 2);
-  else if (dev < -1) pen[LM_C_SOUR] = 15 + 20 * (-dev - 2);
+  if (dev > 0) pen[LM_C_SWEET] = (3 + 9 * dev) * LM_TYPE[type].sweet_pen / 100;   // v3: every step away from the persona's taste costs (no free window any more)
+  else if (dev < 0) pen[LM_C_SOUR] = (3 + 9 * -dev) * LM_TYPE[type].sour_pen / 100;
   int tot = 0; for (int k = 0; k < LM_NCOMPLAINT; k++) tot += pen[k];
   t.score = 100 - tot * LM_TYPE[type].picky / 100; t.score = LM_CLAMP(t.score, 0, 100);
   for (int n = 0; n < 3; n++) { int b = -1; for (int k = 0; k < LM_NCOMPLAINT; k++) if (pen[k] > 0 && (b < 0 || pen[k] > pen[b])) { bool used = false; for (int j = 0; j < t.ncomp; j++) used |= t.comp[j] == k; if (!used) b = k; } if (b < 0) break; t.comp[t.ncomp++] = (uint8_t)b; }
@@ -385,7 +472,7 @@ static bool lm_open_day(LmDay *s, const LmSave *g) {
     if (s->d.rained_off) s->act_label[i] = LM_RAINY;
     s->act_temp[i] = (uint8_t)LM_CLAMP((int)s->g.fc_temp[i] + (int)(temp * 7) - 3, 10, 40);
     uint8_t base = s->act_label[i] == s->g.fc_label[i] ? lm_traffic_base(s->g.fc_label[i], s->act_temp[i]) : lm_traffic_base(s->act_label[i], s->act_temp[i]);
-    int t = lm_round(base * l->traffic * lm_rain_factor(id, s->act_label[i]) * lm_news_factor(s->g.day, id) * (s->fest_on ? 1.7f : 1.0f) *
+    int t = lm_round(base * l->traffic * lm_wx_factor(id, s->act_label[i], s->act_temp[i]) * lm_week_factor(id, s->g.day) * l->per_pct[i] / 100.0f * lm_news_factor(s->g.day, id) * (s->fest_on ? LM_PEV[id].per[i] : 1.0f) *
                      (0.8f + 0.4f * s->g.pop[id]) * (0.85f + 0.3f * s->g.rep) * LM_ADS_TRAFFIC[s->g.ads] * LM_TIER_TRAFFIC[s->g.up[LM_STAND] & 3]);
     if (t < 1) t = 1; s->quota[i] = (uint16_t)lm_round(t / 3.0); s->traffic += s->quota[i];
   }
@@ -406,7 +493,8 @@ static int lm_cur_period(const LmDay *s) { return lm_period(s, s->arrived > 0 ? 
 static LmVisitor lm_draw_visitor(LmDay *s, int id) {
   int per = lm_period(s, id); int temp = s->act_temp[per]; uint8_t label = s->act_label[per];
   double a = lm_rnd(&s->g.seed), b = lm_rnd(&s->g.seed), c = lm_rnd(&s->g.seed), d = lm_rnd(&s->g.seed);
-  const uint8_t *w = LM_TYPE_W[s->loc]; int tot = 0; for (int i = 0; i < LM_NTYPE; i++) tot += w[i];
+  double w[LM_NTYPE], tot = 0;
+  for (int i = 0; i < LM_NTYPE; i++) { w[i] = LM_TYPE_W[s->loc][i] * LM_TYPE[i].peak[per] / 100.0; if (s->fest_on && i == LM_PEV[s->loc].boost) w[i] *= LM_PEV[s->loc].boost_w; tot += w[i]; }
   double roll = a * tot; int ty = 0; while (ty < LM_NTYPE - 1 && roll >= w[ty]) roll -= w[ty++];
   const LmType *T = &LM_TYPE[ty]; double rep = s->open_sat;
   double will = T->pref * (1.0 + (temp - 22) * 0.025) * (0.65 + b * 0.7) * (0.8 + 0.4 * rep) * LM_LOC[s->loc].budget;
@@ -414,6 +502,7 @@ static LmVisitor lm_draw_visitor(LmDay *s, int id) {
   int willing = lm_round(will);
   double ratio = willing > 0 ? (double)s->g.price / willing : 2.0;
   double prob = 0.50 + 0.30 * rep + (temp - 22) * 0.012 - (label == LM_RAINY ? 0.10 : 0) - T->elastic / 100.0 * ratio * 0.30;
+  prob *= 0.35 + 1.3 * (s->g.psat[s->loc][ty] / 255.0);   // v3: regulars of this persona
   prob = LM_CLAMP(prob, 0.05, 0.95);
   LmVisitor v; v.id = (int16_t)id; v.profile = (uint8_t)ty; v.willing = (int16_t)willing;
   v.intent = s->g.price > willing ? LM_I_PRICE : c >= prob ? LM_I_PASSED : LM_I_BUY;
@@ -455,7 +544,7 @@ static LmEvent lm_settle(LmDay *s, LmVisitor v, bool abandoned) {
     uint8_t ice = g->recipe[2]; d->cost += lm_consume(s, LM_ICE, ice); d->cost += lm_consume(s, LM_CUP, 1);
     s->pitcher_cups--; g->cash += g->price; d->revenue += g->price; d->sold++;
     { int hb = s->traffic ? (int)((v.id - 1) * LM_HOURS / s->traffic) : 0; d->hour[LM_CLAMP(hb, 0, LM_HOURS - 1)]++; }
-    d->sat_total += sat; ev.sat = (uint8_t)sat;
+    d->sat_total += sat; ev.sat = (uint8_t)sat; d->sold_t[v.profile]++; d->happy_t[v.profile] += sat == 100;
     if (sat == 0 && t.ncomp) { ev.complaint = t.comp[0]; d->complaints[t.comp[0]]++; }
   }
   d->visitors++; d->price_rej += kind == LM_K_PRICE; d->passed += kind == LM_K_PASSED; d->sold_out += kind == LM_K_SOLDOUT; d->abandoned += kind == LM_K_ABANDONED; d->rival += kind == LM_K_RIVAL;
@@ -471,6 +560,7 @@ static LmEvent lm_settle(LmDay *s, LmVisitor v, bool abandoned) {
       g->rep = LM_CLAMP(g->rep * 0.75f + day * 0.25f, 0.0f, 1.0f);
       for (int i = 0; i < LM_NLOC; i++) if (i != s->loc) g->sat[i] += (ns - g->sat[i]) * 0.05f;   // word gets around
     } else if (cnt > 0) g->rep = LM_CLAMP(g->rep * 0.9f, 0.0f, 1.0f);
+    for (int k = 0; k < LM_NTYPE; k++) if (d->sold_t[k]) { float x = (float)d->happy_t[k] / d->sold_t[k]; g->psat[s->loc][k] = (uint8_t)LM_CLAMP((int)(g->psat[s->loc][k] * 0.65f + 255 * x * 0.35f + 0.5f), 0, 255); }
     lm_waste(s);
     lm_unlock(s);
   }
