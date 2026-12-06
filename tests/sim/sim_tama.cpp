@@ -42,8 +42,14 @@ static void visit(bool ov, bool shots) {
   fire(tm_menu_btn_cb); fire(tm_menu_cb, 4); EXPECT(!tm_s.sick, "Medicine cures");
   tm_sim_now = at(20, 30); tm_s.happy = 70; reopen(); V("t12_main_evening");
   tm_sim_now = at(23, 30); reopen(); EXPECT(tm_asleep(&tm_s, tm_now()), "auto-sleeps after 23:00 MYT"); V("t13_main_night_sleep");
-  fire(tm_menu_btn_cb); EXPECT(!tm_asleep(&tm_s, tm_now()) && tm_s.wake_until, "woken at night: awake for 30 min"); V("t14_night_woken");
-  tm_sim_now = at(9, 0, 3); reopen(); EXPECT(tm_s.full >= 15 && tm_s.happy >= 15, "3 days away: sad, not past the floor"); EXPECT(tm_mood(&tm_s, tm_now()) == TMM_SAD, "neglect -> sad"); V("t15_back_after_3_days");
+  fire(tm_menu_btn_cb); EXPECT(!tm_asleep(&tm_s, tm_now()) && tm_s.wake_until, "woken at night: awake for 30 min");
+  EXPECT(tm_anim == TMA_WAKE, "Wake up plays the wake-up transition"); run(100); check("t13b_wakeup_anim", ov); if (shots) shot("t13b_wakeup_anim");
+  run(1500); EXPECT(tm_anim != TMA_WAKE, "wake-up transition ends"); V("t14_night_woken");
+  tm_sim_now = at(6, 59, 1); tm_s.wake_until = 0; tm_s.bed = 0; reopen(); EXPECT(tm_asleep(&tm_s, tm_now()), "asleep at 06:59"); run(1200);
+  tm_sim_now = at(7, 0, 1); run(1200); EXPECT(tm_anim == TMA_WAKE, "07:00: wakes up on its own with the transition"); run(1500); V("t14b_morning_awake");
+  tm_s.full = tm_s.happy = tm_s.clean = 60; tm_action_done();   // leave it in fair shape, then stay away for 3 days
+  tm_sim_now = at(9, 0, 3);
+  reopen(); EXPECT(tm_s.full >= 15 && tm_s.happy >= 15, "3 days away: sad, not past the floor"); EXPECT(tm_mood(&tm_s, tm_now()) == TMM_SAD, "neglect -> sad"); V("t15_back_after_3_days");
   for (int i = 0; i < 5; i++) { fire(tm_pet_cb); run(100); }
   EXPECT(tm_state == TMS_THUNDER, "5 quick taps on the pet -> Thunder"); run(3500);
   fire(tm_menu_btn_cb); fire(tm_exit_btn_cb); EXPECT(exited, "Care menu Exit leaves the app");

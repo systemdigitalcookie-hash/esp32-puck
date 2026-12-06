@@ -17,7 +17,8 @@
 #endif
 
 enum { TMS_MAIN = 0, TMS_MENU, TMS_FEED, TMS_STATS, TMS_GAME, TMS_THUNDER, TMS_N };
-enum { TMO_NONE = 0, TMO_EAT, TMO_TEA, TMO_HAPPY, TMO_PLAY };
+enum { TMO_NONE = 0, TMO_EAT, TMO_TEA, TMO_HAPPY, TMO_PLAY, TMO_WAKE };
+#define TM_WAKE_MS 1050   // wake-up: the sleep frame, then happy's sitting pose with sleepy eyes (sleep v3)
 #define TM_SAVE "/games/tama.dat"
 #define TM_BUFW (56 * 4)
 #ifdef TM_SIM
@@ -93,9 +94,10 @@ static int tm_base_anim() {
   int m = tm_mood(&tm_s, tm_now());
   return m == TMM_SLEEP ? TMA_SLEEP : m == TMM_SICK ? TMA_SICK : m == TMM_SAD ? TMA_SAD : TMA_IDLE;
 }
+static int tm_prev_sl = -1;   // asleep at the last rules tick (-1 = just opened): asleep -> awake plays the wake-up
 static int tm_want_anim() {
   if (tm_ov != TMO_NONE && (int32_t)(millis() - tm_ov_until) < 0)
-    return tm_ov == TMO_EAT ? TMA_EAT : tm_ov == TMO_TEA ? TMA_TEA : tm_ov == TMO_HAPPY ? TMA_HAPPY : TMA_PLAY;
+    return tm_ov == TMO_EAT ? TMA_EAT : tm_ov == TMO_TEA ? TMA_TEA : tm_ov == TMO_HAPPY ? TMA_HAPPY : tm_ov == TMO_WAKE ? TMA_WAKE : TMA_PLAY;
   return tm_base_anim();
 }
 // ---------- small builders ----------
@@ -212,7 +214,7 @@ static void tm_show(int st) {
 }
 static void tm_action_done() { tm_dirty = true; tm_save(); }
 static void tm_menu_btn_cb(lv_event_t *) {
-  if (tm_m_btn_mode == 1) { int r = tm_wake(&tm_s, tm_now()); if (r == TMR_OK) { tm_action_done(); tm_ov = TMO_HAPPY; tm_ov_until = millis() + 1500; } tm_main_refresh(); return; }
+  if (tm_m_btn_mode == 1) { int r = tm_wake(&tm_s, tm_now()); if (r == TMR_OK) { tm_action_done(); tm_ov = TMO_WAKE; tm_ov_until = millis() + TM_WAKE_MS; tm_prev_sl = 0; } tm_main_refresh(); return; }
   if (tm_m_btn_mode == 2) { tm_ov = TMO_NONE; tm_main_refresh(); return; }
   tm_show(TMS_MENU);
 }
@@ -233,7 +235,7 @@ static void tm_build_main(lv_obj_t *p) {
   }
   tm_m_title = tm_lbl(p, &lv_font_montserrat_20, 0x503428, 80, "Sleeping"); tm_m_sub = tm_lbl(p, &lv_font_montserrat_12, 0x503428, 103, "");   // above the pet's ears and Zz
   for (int i = 0; i < 4; i++) tm_m_poop[i] = tm_img(p, &tmi_poop, tm_poop_xy[i][0] - tmi_poop.header.w / 2, tm_poop_xy[i][1] - tmi_poop.header.h / 2);
-  tm_m_cush[0] = tm_rect(p, 94, 258, 192, 28, 0x96465A, LV_OPA_COVER, LV_RADIUS_CIRCLE); tm_m_cush[1] = tm_rect(p, 100, 254, 180, 20, 0xBE6478, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+  tm_m_cush[0] = tm_m_cush[1] = NULL;   // sleep v3: no cushion, he sleeps on the floor (tm_hide ignores NULL)
   tm_m_shadow = tm_rect(p, 204 - 57, 258, 114, 13, 0x000000, 50, LV_RADIUS_CIRCLE);
   tm_pet_init(&tm_pmain, p, 3, 204, 262);
   tm_m_bub = tm_rect(p, 256, 104, 44, 40, 0xFFFFFF, 245, 12); tm_m_bubi = tm_img(tm_m_bub, &tmi_f_berry, 2, 0); lv_obj_center(tm_m_bubi);
@@ -405,6 +407,7 @@ static void tm_tick() {
     tm_tick_ms = now; bool was_ov = tm_ov != TMO_NONE && (int32_t)(now - tm_ov_until) < 0;
     if (tm_advance(&tm_s, tm_now(), 0)) tm_dirty = true;
     if (tm_ov != TMO_NONE && !was_ov) tm_ov = TMO_NONE;
+    { int sl = tm_asleep(&tm_s, tm_now()); if (tm_prev_sl == 1 && !sl && tm_ov == TMO_NONE) { tm_ov = TMO_WAKE; tm_ov_until = now + TM_WAKE_MS; } tm_prev_sl = sl; }   // 07:00: wakes up on its own
     if (tm_state == TMS_MAIN) { tm_main_refresh(); tm_scene_for_state(); }
     if (tm_dirty && now - tm_save_ms > 600000) tm_save();   // at most every 10 min (actions save at once)
   }
@@ -452,7 +455,7 @@ void tama_open(lv_obj_t *parent, void (*on_exit)(void)) {
   tm_build_stats(tm_p[TMS_STATS] = tm_grad(tama_root, 0x1C2248, 0x0E122C));
   tm_build_game(tm_p[TMS_GAME] = tm_clear_panel(tama_root));
   tm_build_thunder(tm_p[TMS_THUNDER] = tm_grad(tama_root, 0x1E1A46, 0x463282));
-  tm_anim = -1; tm_ov = TMO_NONE; tm_tick_ms = millis(); tm_m_btn_mode = -1;
+  tm_anim = -1; tm_ov = TMO_NONE; tm_tick_ms = millis(); tm_m_btn_mode = -1; tm_prev_sl = -1;
   tm_show(TMS_MAIN);
   tm_tm = lv_timer_create([](lv_timer_t *) { tm_tick(); }, 125, NULL);
 }
