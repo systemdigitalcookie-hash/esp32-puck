@@ -243,6 +243,41 @@ static void btn_home() {
   if (!lock_rec) lv_obj_set_tile_id(tv, PG_CLOCK, 0, LV_ANIM_OFF);   // a running recording keeps its page
 }
 
+// v48: small message on the top layer, gone after ~1.8 s (not clickable, so it never blocks a tap)
+static lv_obj_t *toast_o = NULL;
+static void ui_toast(const char *t, uint32_t col) {
+  if (toast_o) { lv_obj_del(toast_o); toast_o = NULL; }
+  toast_o = lv_label_create(lv_layer_top());
+  lv_obj_set_style_text_font(toast_o, &lv_font_montserrat_16, 0); lv_obj_set_style_text_color(toast_o, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_bg_color(toast_o, lv_color_hex(col), 0); lv_obj_set_style_bg_opa(toast_o, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(toast_o, 18, 0); lv_obj_set_style_pad_hor(toast_o, 16, 0); lv_obj_set_style_pad_ver(toast_o, 8, 0);
+  lv_obj_set_style_max_width(toast_o, 240, 0); lv_label_set_long_mode(toast_o, LV_LABEL_LONG_WRAP); lv_obj_set_style_text_align(toast_o, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_text(toast_o, t); lv_obj_clear_flag(toast_o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_align(toast_o, LV_ALIGN_CENTER, 0, 96);   // inside the round panel's safe circle
+  lv_timer_t *tm = lv_timer_create([](lv_timer_t *t) { if (toast_o) { lv_obj_del(toast_o); toast_o = NULL; } lv_timer_del(t); }, 1800, NULL);
+  (void)tm;
+}
+// v48: BOOT double press = the recorder's own Record / Stop buttons (ru_start / the ru_stop_cb path), from any screen
+static void btn_double() {
+  bool was_off = sb_off;
+  if (was_off) sb_screen(true);   // light up just long enough to show the result (screen_btn.h turns it off again)
+  char m[96];
+  if (rec.state == REC_RECORDING || rec.state == REC_PAUSED) {
+    ru_saved_secs = rec.secs; rec_stop(); ru_set(RU_SAVING);
+    ui_toast(LV_SYMBOL_STOP "  Recording stopped", 0x444444);
+  } else if (rec.state == REC_FINALIZING || ru == RU_SAVING) {
+    ui_toast("Still saving the last recording", 0x444444);
+  } else {
+    if (gh_cur >= 0 || rd || sub) btn_home();   // close a game / detail / settings screen first (same as a long press)
+    if (ru != RU_READY) ru_set(RU_READY);       // from Saved / error: like the Retry button
+    ru_start();
+    if (rec.state == REC_RECORDING) ui_toast(LV_SYMBOL_AUDIO "  Recording started", 0xD0453B);
+    else { snprintf(m, sizeof m, "Can't record: %s", rec.msg[0] ? rec.msg : "unknown error"); ui_toast(m, 0x444444); }   // the error page shows the details
+  }
+  lv_refr_now(NULL);
+  if (was_off) sb_reoff_at = millis() + 2500;
+}
+
 static void build_ui() {
   ui_styles_init();
   lv_obj_t *scr = lv_scr_act();

@@ -369,6 +369,7 @@ static void sub_open(int kind) {
       lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_VALUE_CHANGED, NULL); lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_RELEASED, NULL);
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 170, 36, ps_screen_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 150); lv_obj_add_event_cb(t, ps_scr_cb, LV_EVENT_CLICKED, l); }   // v30
       { lv_obj_t *h = ui_label(sub, &lv_font_montserrat_12, C_GREY, 230, "Dims at half the time. Stays on while charging or recording."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 196); }
+      { lv_obj_t *h = ui_label(sub, &lv_font_montserrat_12, C_TEXT, 220, "BOOT button: press = screen on/off, double press = record/stop, hold = home, hold 3 s = sleep"); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 236); }   // v48
       break;
     case SET_CLOCK:
       cs_build();
