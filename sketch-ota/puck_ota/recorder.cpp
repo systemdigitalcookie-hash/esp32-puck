@@ -184,6 +184,7 @@ static bool sd_selftest(int *err) {
   uint32_t TN = 8192; bool own = true;
   uint8_t *b = (uint8_t *)heap_caps_aligned_alloc(4, 8192, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   if (!b && wblk && !wblk_ps && !rec_writer_alive) { b = wblk; own = false; TN = wblk_sz < 8192 ? wblk_sz : 8192; }
+  if (!b) { b = (uint8_t *)heap_caps_aligned_alloc(4, 2048, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); if (b) TN = 2048; }   // v47: fragmented RAM: a 2 KB test still proves the card works
   if (!b) { *err = ENOMEM; sd_stage = "alloc 8K DMA buffer"; return false; }
   for (uint32_t i = 0; i < TN; i++) b[i] = (uint8_t)(i * 7 + 3);
   bool ok = false; errno = 0; *err = 0;
@@ -233,7 +234,7 @@ static int sd_log_hook(const char *fmt, va_list ap) {
   return sd_old_vprintf ? sd_old_vprintf(fmt, ap) : vprintf(fmt, ap);
 }
 static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz; each must pass the write test. v41: a second pass when the card answered but a test failed
-  struct Cfg { bool one; int khz; } cfgs[4] = { {false, 20000}, {true, 20000}, {true, 10000}, {true, 5000} };
+  struct Cfg { bool one; int khz; } cfgs[5] = { {false, 20000}, {true, 20000}, {true, 10000}, {true, 5000}, {true, 1000} };   // v47: + 1 MHz last resort
   bool pins = SD_MMC.setPins(15, 14, 16, 17, 12, 13);
   if (!pins) { snprintf(rec.sd, sizeof rec.sd, "SD error: setPins failed (pins 15,14,16,17,12,13)"); return false; }
   int lasterr = 0; bool card = false; sd_esp[0] = 0;
@@ -254,13 +255,24 @@ static bool sd_mount_try_inner() {   // 4-bit 20 MHz -> 1-bit 20 -> 10 -> 5 MHz;
     snprintf(rec.sd, sizeof rec.sd, "SD error: %s failed, errno %d (%s)%s%s | DMA %uK", sd_stage, lasterr, lasterr ? strerror(lasterr) : "none", sd_esp[0] ? " | " : "", sd_esp,
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
     Serial.printf("[sd] %s\n", rec.sd);
-  } else snprintf(rec.sd, sizeof rec.sd, "No SD card%s%s", sd_esp[0] ? " | mount: " : "", sd_esp);
+  } else snprintf(rec.sd, sizeof rec.sd, "No SD card%s%s | DMA %uK", sd_esp[0] ? " | mount: " : "", sd_esp, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
   return false;
 }
+volatile int rec_cpu_pin = 0;
+static void sd_reset_pins() {   // v47: forget any earlier host/pad state (pads left in an odd mode after a failed mount, a wake from deep sleep or a remount)
+  static const int pins[] = {15, 14, 16, 17, 12, 13};
+  for (int g : pins) { gpio_reset_pin((gpio_num_t)g); pinMode(g, INPUT_PULLUP); }
+  delay(50);
+}
 static bool sd_mount_try() {
+  // v47: the SD host must not see a CPU clock change while it initialises the card: pin 240 MHz (power_save.h backs off while rec_cpu_pin > 0)
+  rec_cpu_pin++; unsigned f0 = getCpuFrequencyMhz(); if (f0 < 240) { setCpuFrequencyMhz(240); delay(20); }
+  Serial.printf("[sd] mount start: cpu was %u MHz, internal free %uK, largest DMA block %uK\n", f0, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA) / 1024));
   sd_old_vprintf = esp_log_set_vprintf(sd_log_hook);
   bool ok = sd_mount_try_inner();
+  if (!ok) { SD_MMC.end(); sd_reset_pins(); ok = sd_mount_try_inner(); if (ok) Serial.println("[sd] mounted after resetting the pads"); }   // v47: one more full pass from clean pads
   esp_log_set_vprintf(sd_old_vprintf ? sd_old_vprintf : vprintf); sd_old_vprintf = nullptr;
+  rec_cpu_pin--;
   return ok;
 }
 

@@ -7,16 +7,18 @@
 #include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
 
-static int g_bright = 70;
+static int g_bright = 60;   // v47: slider position 1..100 on the perceptual curve (Display_ST77916.cpp); was a linear duty % 10..100 until v46
 
 static void settings_load() {   // call before rec_init() so the mic gain applies from boot
   Preferences p;
   if (p.begin("puck", true)) {
-    g_spk_volume = p.getInt("vol2", 90); g_mic_gain = p.getInt("gain_db", 42); g_bright = p.getInt("bright", 70);
+    g_spk_volume = p.getInt("vol2", 90); g_mic_gain = p.getInt("gain_db", 42);
+    if (p.isKey("bright2")) g_bright = p.getInt("bright2", 60);
+    else if (p.isKey("bright")) g_bright = Backlight_Pos_For_Duty((uint32_t)p.getInt("bright", 60) * 10);   // v47 migration: same duty as before = same look; the slider just reads differently
     p.end();
   }
-  g_spk_volume = constrain((int)g_spk_volume, 0, 100); g_mic_gain = constrain((int)g_mic_gain, 0, 60); g_bright = constrain(g_bright, 10, 100);
-  Set_Backlight(g_bright);
+  g_spk_volume = constrain((int)g_spk_volume, 0, 100); g_mic_gain = constrain((int)g_mic_gain, 0, 60); g_bright = constrain(g_bright, 1, 100);
+  Set_Backlight_Pos(g_bright);
 }
 static void settings_save_int(const char *k, int v) { Preferences p; if (p.begin("puck", false)) { p.putInt(k, v); p.end(); } }
 
@@ -172,9 +174,9 @@ static void gain_cb(lv_event_t *e) {
 }
 static void bright_cb(lv_event_t *e) {
   lv_obj_t *s = lv_event_get_target(e);
-  g_bright = lv_slider_get_value(s); Set_Backlight(g_bright);
+  g_bright = lv_slider_get_value(s); Set_Backlight_Pos(g_bright);
   char b[24]; snprintf(b, sizeof b, "%d%%", g_bright); lv_label_set_text(sub_lbl, b);
-  if (lv_event_get_code(e) == LV_EVENT_RELEASED) settings_save_int("bright", g_bright);
+  if (lv_event_get_code(e) == LV_EVENT_RELEASED) settings_save_int("bright2", g_bright);
 }
 static bool audio_free() { return rec.state == REC_IDLE && !rec_playing && !talk_playing; }
 
@@ -363,7 +365,7 @@ static void sub_open(int kind) {
       ui_label(sub, &lv_font_montserrat_14, C_GREY, 0, "Brightness"); lv_obj_align(lv_obj_get_child(sub, -1), LV_ALIGN_TOP_MID, -60, 92);
       snprintf(b, sizeof b, "%d%%", g_bright);
       sub_lbl = ui_label(sub, &lv_font_montserrat_14, C_TEXT, 0, b); lv_obj_align(sub_lbl, LV_ALIGN_TOP_MID, 80, 92);
-      sub_slider = mk_slider(128, 10, 100, g_bright);
+      sub_slider = mk_slider(128, 1, 100, g_bright);
       lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_VALUE_CHANGED, NULL); lv_obj_add_event_cb(sub_slider, bright_cb, LV_EVENT_RELEASED, NULL);
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 170, 36, ps_screen_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 150); lv_obj_add_event_cb(t, ps_scr_cb, LV_EVENT_CLICKED, l); }   // v30
       { lv_obj_t *h = ui_label(sub, &lv_font_montserrat_12, C_GREY, 230, "Dims at half the time. Stays on while charging or recording."); lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 196); }

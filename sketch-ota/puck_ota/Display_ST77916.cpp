@@ -593,9 +593,19 @@ uint8_t LCD_Backlight = 50;
 void Backlight_Init()
 {
   ledcAttach(LCD_Backlight_PIN, Frequency, Resolution);   
-  ledcWrite(LCD_Backlight_PIN, Dutyfactor);  
-  Set_Backlight(LCD_Backlight);      //0~100                 
+  ledcWrite(LCD_Backlight_PIN, 0);        // v47: start dark; settings_load() sets the saved brightness
+  Set_Backlight_Pos(LCD_Backlight);      // 1~100 (perceptual)
 }
+uint32_t Backlight_Duty_For(int pos) {
+  if (pos < 1) pos = 1; if (pos > 100) pos = 100;
+  if (pos >= 100) return 1024;
+  return (uint32_t)(BL_MIN_DUTY * powf(1023.0f / BL_MIN_DUTY, (pos - 1) / 99.0f) + 0.5f);
+}
+int Backlight_Pos_For_Duty(uint32_t d) {   // inverse, for migrating the old linear setting
+  if (d <= BL_MIN_DUTY) return 1; if (d >= 1023) return 100;
+  return 1 + (int)(99.0f * logf((float)d / BL_MIN_DUTY) / logf(1023.0f / BL_MIN_DUTY) + 0.5f);
+}
+void Set_Backlight_Pos(int pos) { ledcWrite(LCD_Backlight_PIN, Backlight_Duty_For(pos)); }
 
 void Set_Backlight(uint8_t Light)                     
 {

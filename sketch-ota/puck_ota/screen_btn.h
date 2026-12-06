@@ -35,7 +35,7 @@ static void sb_screen(bool on) {
     sb_off = false; sb_tapwake = false; lv_disp_trig_activity(NULL);
     lv_obj_invalidate(lv_scr_act());        // repaint everything before the light comes back
     lv_refr_now(NULL);
-    Set_Backlight(g_bright);
+    Set_Backlight_Pos(g_bright);
     Serial.println("[button] screen on");
   }
 }

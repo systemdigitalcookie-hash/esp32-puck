@@ -41,7 +41,7 @@ static void ps_log() {
   Serial.printf("[pwr] t=%lus %.3fV (oc %.3fV) %+dmA avg %+dmA | gauge %d%% shown %d%% volt %d%% rem %d/%d mAh | used %.1f mAh in %lu min (%.0f mA avg) | cpu %u bl %d%s scr %s wifi %s ps%d | %s\n",
     (unsigned long)(now / 1000), g_bat.mv / 1000.f, g_bat.mv_oc / 1000.f, g_bat.ma, g_bat.avg_ma, g_bat.gauge_pct, g_bat.pct, g_bat.volt_pct, g_bat.rem_mah, g_bat.full_mah,
     g_bat_used_mah, (unsigned long)(g_bat_dis_ms / 60000), g_bat_dis_ms > 5000 ? g_bat_used_mah * 3600000.0f / g_bat_dis_ms : 0.0f,
-    (unsigned)getCpuFrequencyMhz(), sb_off ? 0 : (ps_dimmed ? max(1, g_bright / 5) : g_bright), ps_dimmed ? " (dim)" : "", sb_off ? "off" : "on",
+    (unsigned)getCpuFrequencyMhz(), sb_off ? 0 : (ps_dimmed ? max(1, g_bright / 2) : g_bright), ps_dimmed ? " (dim)" : "", sb_off ? "off" : "on",
     WiFi.status() == WL_CONNECTED ? "up" : "down", (int)WiFi.getSleep(), g_bat.charging ? "charging" : (g_bat.usb ? "usb" : "battery"));
 }
 static void ps_codecs_idle_tick(bool audio_busy) {   // power the codecs down 3 s after the last audio
@@ -58,9 +58,9 @@ static void ps_tick() {
     uint32_t lim = g_scr_ms ? (gh_cur >= 0 ? g_scr_ms * 3 : g_scr_ms) : 0;   // a game gets 3x (long thinking in chess)
     uint32_t idle = lv_disp_get_inactive_time(NULL);
     if (!lim || ps_screen_hold() || idle < lim / 2) {
-      if (ps_dimmed) { ps_dimmed = false; Set_Backlight(g_bright); }
+      if (ps_dimmed) { ps_dimmed = false; Set_Backlight_Pos(g_bright); }
     } else if (idle < lim) {
-      if (!ps_dimmed) { ps_dimmed = true; Set_Backlight(g_bright > 20 ? g_bright / 5 : 4); }
+      if (!ps_dimmed) { ps_dimmed = true; Set_Backlight_Pos(max(1, g_bright / 2)); }
       dim_quiet = pw_idle_ok();
     } else { ps_dimmed = false; Serial.println("[power] screen auto-off"); sb_screen(false); sb_tapwake = true; }
   } else ps_dimmed = false;
@@ -69,7 +69,7 @@ static void ps_tick() {
   wn_hold = idle_all;
   ps_codecs_idle_tick(rec.state != REC_IDLE || rec_playing || talk_playing || music_active());
   int cpu = ps_cpu_for(idle_all, quiet);
-  if ((int)getCpuFrequencyMhz() != cpu) {
+  if (rec_cpu_pin == 0 && (int)getCpuFrequencyMhz() != cpu) {   // v47: not while the SD card is mounting
     bool was_low = getCpuFrequencyMhz() <= 80;
     setCpuFrequencyMhz(cpu);
     Serial.printf("[power] cpu %u MHz\n", (unsigned)getCpuFrequencyMhz());

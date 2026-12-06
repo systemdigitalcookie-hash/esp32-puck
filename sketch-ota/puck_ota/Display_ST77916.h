@@ -47,4 +47,9 @@ void LCD_addWindow(uint16_t Xstart, uint16_t Ystart, uint16_t Xend, uint16_t Yen
 // backlight
 void Backlight_Init();
 void Set_Backlight(uint8_t Light);
+// v47: perceptual brightness. pos 1..100 -> PWM duty BL_MIN_DUTY..1023 on an exponential curve (equal steps look about equal); pos 1 is just visible.
+#define BL_MIN_DUTY 6
+uint32_t Backlight_Duty_For(int pos);
+int Backlight_Pos_For_Duty(uint32_t duty);
+void Set_Backlight_Pos(int pos);
 void LCD_Power(bool on);   // screen button: panel display on/off + sleep  
