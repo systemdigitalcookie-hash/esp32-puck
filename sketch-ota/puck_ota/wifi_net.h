@@ -273,7 +273,11 @@ static bool wn_service() {
   }
   if (wn_req_auto && !wn_wm) { wn_req_auto = false; online_now = wn_auto_connect(); }
   // offline with saved networks: retry every minute (v29: was 2)
-  if (!wn_wm && WiFi.status() != WL_CONNECTED && wn_nsaved && !wn_hold && (wn_kick || millis() - last_retry > 60000)) { wn_kick = false; last_retry = millis(); online_now = wn_auto_connect(); }
+  // v55: back off while nothing is reachable (60 s, 2, 4, then every 5 min): each try is a scan + connect attempts with the radio at full power
+  static uint8_t miss = 0;
+  if (WiFi.status() == WL_CONNECTED) miss = 0;
+  uint32_t gap = miss >= 3 ? 300000UL : 60000UL << miss;
+  if (!wn_wm && WiFi.status() != WL_CONNECTED && wn_nsaved && !wn_hold && (wn_kick || millis() - last_retry > gap)) { wn_kick = false; last_retry = millis(); online_now = wn_auto_connect(); if (!online_now && miss < 3) miss++; }
   if (online_now) { wn_boot_info[0] = 0; wn_time_once(); }
   return online_now;
 }

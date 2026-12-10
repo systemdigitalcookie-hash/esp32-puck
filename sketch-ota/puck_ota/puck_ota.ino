@@ -214,6 +214,7 @@ static void time_tick() {
     lv_obj_set_style_text_color(lbl_bat, lv_color_hex(g_bat.present && !g_bat.charging && g_bat.pct <= 15 ? C_RED : C_GREY), 0); }
 }
 
+static void ps_now_text(char *o, size_t n);   // power_save.h (v55)
 static void ps_cycle_screen();   // power_save.h (included after the game hub)
 static const char *ps_screen_text();
 static void ps_toggle_saver();   // v44
@@ -419,5 +420,5 @@ void loop() {
       fc0 = lv_flush_cnt; fp0 = lv_flush_px; fu0 = lv_flush_us; fps_t = now;
     } else if (gh_cur < 0) fps_t = now;
   }
-  vTaskDelay(pdMS_TO_TICKS(sb_off ? 10 : (gh_cur >= 0 && !gh_light() ? 1 : 5)));   // v51: the pet is a calm game
+  vTaskDelay(pdMS_TO_TICKS(sb_off ? 20 : (gh_cur >= 0 && !gh_light() ? 1 : (ps_quiet_now ? 10 : 5))));   // v55: screen off 20 ms (BOOT debounce is 30), untouched + idle 10 ms   // v51: the pet is a calm game
 }

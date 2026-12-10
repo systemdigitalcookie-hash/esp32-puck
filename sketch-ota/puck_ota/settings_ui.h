@@ -293,10 +293,11 @@ static void sub_refresh() {   // 1 Hz live values
       snprintf(b, sizeof b, "%+d mA (avg %+d)", g_bat.ma, g_bat.avg_ma); ui_set_text(sub_val[1], b);   // v44: was swallowed by a comment, so the current never showed
     } else { ui_set_text(sub_val[0], g_bat.ok ? "None" : "--"); ui_set_text(sub_val[1], "-"); }
     bat_state_text(b, sizeof b); ui_set_text(sub_val[2], b);
-    if (sub_hint) {   // v44: our own count since unplugging, to compare against the % drop
-      char h[96];
-      if (g_bat_dis_ms > 60000) snprintf(h, sizeof h, "Used %.0f mAh in %lu min (avg %.0f mA)\n%s", g_bat_used_mah, (unsigned long)(g_bat_dis_ms / 60000), g_bat_used_mah * 3600000.0f / g_bat_dis_ms, g_bat_prof);
-      else snprintf(h, sizeof h, "%s", g_bat_prof);
+    if (sub_hint) {   // v44: our own count since unplugging, to compare against the % drop; v55: + what is running now
+      char h[160], nw[72]; ps_now_text(nw, sizeof nw);
+      bool prof_ok = !strcmp(g_bat_prof, "gauge: 500 mAh OK");
+      if (g_bat_dis_ms > 60000) snprintf(h, sizeof h, "Used %.0f mAh in %lu min (avg %.0f mA)\n%s%s%s", g_bat_used_mah, (unsigned long)(g_bat_dis_ms / 60000), g_bat_used_mah * 3600000.0f / g_bat_dis_ms, nw, prof_ok ? "" : "\n", prof_ok ? "" : g_bat_prof);
+      else snprintf(h, sizeof h, "%s%s%s", nw, prof_ok ? "" : "\n", prof_ok ? "" : g_bat_prof);
       ui_set_text(sub_hint, h);
     }
   } else if (sub_kind == SET_ABOUT) {
@@ -394,7 +395,7 @@ static void sub_open(int kind) {
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, pw_auto_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 186); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, pw_auto_cb, LV_EVENT_CLICKED, l); }
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, ps_saver_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, -58, 234); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, ps_saver_cb, LV_EVENT_CLICKED, l); }
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, ps_screen_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 234); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, ps_scr_cb, LV_EVENT_CLICKED, l); }
-      sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 190, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 282);
+      sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 200, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 281);
       break;
     case SET_ABOUT:
       kv_row(0, "Firmware"); kv_row(1, "Built"); kv_row(2, "Device"); kv_row(3, "Wi-Fi signal");
