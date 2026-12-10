@@ -27,8 +27,8 @@ static int gh_cur = -1, gh_pending = -1;
 static bool gh_light() { return gh_cur >= 0 && gh_games[gh_cur].light; }
 
 static void gh_mem(const char *tag) {
-  Serial.printf("[games] %s heap=%u (min %u) psram=%u\n", tag, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  Serial.printf("[games] %s heap=%u (min %u, largest block %u) psram=%u\n", tag, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 static int gh_get_int(const char *key) {
   Preferences p; int v = 0;

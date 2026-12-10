@@ -45,7 +45,15 @@ static es8311_handle_t dac_h = NULL;
 #define PL_UNLOCK() xSemaphoreGive(pl_mx)
 
 static void set_msg(const char *m) { strncpy(mus.msg, m, sizeof mus.msg - 1); mus.msg[sizeof mus.msg - 1] = 0; mus.seq++; }
+// v55: the last reason music could not start, kept for Settings > Storage (mus.msg is cleared on the next try)
+static char last_fail[72] = "";
+static TaskHandle_t aud_h = NULL;   // the audio worker: created once, kept (see audio_task_ensure)
+#define AUD_STACK 24576
+static void set_fail(const char *m) { set_msg(m); strncpy(last_fail, m, sizeof last_fail - 1); last_fail[sizeof last_fail - 1] = 0; Serial.printf("[music] FAIL: %s\n", m); }
+static unsigned kb(size_t b) { return (unsigned)((b + 1023) / 1024); }
+static size_t int_largest() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 
+static bool audio_task_ensure();
 // ---------------- NVS ----------------
 void music_save_state() {
   Preferences p;
@@ -66,6 +74,7 @@ void music_init() {
     p.end();
   }
   pl.shuffle = mus.shuffle; pl.repeat = mus.repeat; pl.rng = (uint32_t)esp_random() | 1;
+  audio_task_ensure();   // v55: while internal RAM is still in one piece (a failure here is retried at the first Play)
 }
 
 const MusicTrack *music_track(int i) { return (trk && i >= 0 && i < mus.count) ? &trk[i] : NULL; }
@@ -132,7 +141,7 @@ static void scan_task(void *) {
   set_msg(""); mus.meta_done = 0;
   if (!trk) trk = (MusicTrack *)heap_caps_calloc(PL_MAX, sizeof(MusicTrack), MALLOC_CAP_SPIRAM);
   if (!trk) { mus.lib = MLIB_EMPTY; set_msg("out of memory"); scan_busy = false; vTaskDelete(NULL); }
-  if (!rec_sd_ready()) { mus.count = 0; mus.cur = -1; mus.lib = MLIB_NOCARD; set_msg("No SD card"); scan_busy = false; vTaskDelete(NULL); }
+  if (!rec_sd_ready()) { mus.count = 0; mus.cur = -1; mus.lib = MLIB_NOCARD; set_msg("No SD card"); scan_busy = false; vTaskDelete(NULL); }   // the UI shows the card text; Storage shows why
   if (!SD_MMC.exists("/music")) SD_MMC.mkdir("/music");   // so the folder is there to copy files into
   int n = 0;
   File d = SD_MMC.open("/music");
@@ -173,7 +182,7 @@ void music_scan_async() {
   if (scan_busy || running) return;
   if (!pl_mx) pl_mx = xSemaphoreCreateMutex();
   scan_busy = true; mus.lib = MLIB_SCANNING; mus.seq++;
-  if (xTaskCreatePinnedToCore(scan_task, "mscan", 6144, NULL, 1, NULL, 0) != pdPASS) { scan_busy = false; mus.lib = MLIB_NONE; }
+  if (xTaskCreatePinnedToCore(scan_task, "mscan", 6144, NULL, 1, NULL, 0) != pdPASS) { scan_busy = false; mus.lib = MLIB_NONE; char m[72]; snprintf(m, sizeof m, "No memory: scan task needs 6K, largest block %uK", kb(int_largest())); set_fail(m); }
 }
 
 // ---------------- audio output ----------------
@@ -293,10 +302,11 @@ static int play_track(int idx, int32_t start_ms, uint32_t *last_save) {
   MusicTrack *t = &trk[idx];
   char path[96]; snprintf(path, sizeof path, "/music/%s", t->name);
   mf = SD_MMC.open(path, FILE_READ);
-  if (!mf) { char m[48]; snprintf(m, sizeof m, "Can't open %.28s", t->name); set_msg(m); return T_ERR; }
+  if (!mf && rec_sd_recover()) mf = SD_MMC.open(path, FILE_READ);   // v55: card dropped / unmounted behind our back: remount once and retry
+  if (!mf) { char m[72]; snprintf(m, sizeof m, "SD read failed: can't open %.30s", t->name); set_fail(m); return T_ERR; }
   S.size = mf.size(); S.wav = is_wav_name(t->name); S.dur_ms = 0;
   bool ok = S.wav ? open_wav(t) : open_mp3(t);
-  if (!ok) { char m[48]; snprintf(m, sizeof m, S.wav ? "Not 16-bit WAV: %.20s" : "Can't read %.28s", t->name); set_msg(m); mf.close(); return T_ERR; }
+  if (!ok) { char m[72]; snprintf(m, sizeof m, S.wav ? "Not 16-bit WAV: %.40s" : "Not a playable MP3: %.36s", t->name); set_fail(m); mf.close(); return T_ERR; }
   rs_step = (uint32_t)(((uint64_t)S.hz << 16) / OUT_HZ); if (S.hz == OUT_HZ) rs_step = 65536;
   mus.dur_ms = S.dur_ms; mus.cur = idx; set_msg("");
   src_seek(start_ms > 0 ? (uint32_t)start_ms : 0);
@@ -341,7 +351,7 @@ static int play_track(int idx, int32_t start_ms, uint32_t *last_save) {
   return why;
 }
 
-static void audio_task(void *) {
+static void audio_session() {   // one playback session (was the whole task before v55)
   uint32_t last_save = millis(); int fails = 0;
   int idx = mus.cur; int32_t st = first_ms;
   while (true) {
@@ -349,7 +359,7 @@ static void audio_task(void *) {
     st = 0;
     if (why == T_QUIT) break;
     if (why == T_ERR) {
-      if (++fails >= 3) { if (!mus.msg[0]) set_msg("Can't play these files"); break; }
+      if (++fails >= 3) { if (!mus.msg[0]) set_fail("Can't play these files"); break; }
       PL_LOCK(); int n = pl_next(&pl, true); PL_UNLOCK();
       if (n < 0) break; idx = n; mus.cur = n; continue;
     }
@@ -373,44 +383,103 @@ static void audio_task(void *) {
   free(ob); ob = NULL; heap_caps_free(mbuf); mbuf = NULL; heap_caps_free(pcm); pcm = NULL; heap_caps_free(dec); dec = NULL;
   music_save_state();
   mus.playing = false; running = false; mus.seq++;
-  vTaskDelete(NULL);
+}
+// v55: ONE worker task for the whole uptime. Before, every Play created a task with a 24 KB internal-RAM stack; after a game had run, internal RAM
+// was split into small pieces (long-lived small blocks sitting between freed ones) and that one contiguous 24 KB request failed ("Out of memory").
+// The worker is created at boot, while the heap is still in one piece, and just sleeps between sessions (idle cost: nothing).
+static void audio_task(void *) {
+  for (;;) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); audio_session(); }
+}
+static bool audio_task_ensure() {
+  if (aud_h) return true;
+  if (xTaskCreatePinnedToCore(audio_task, "music", AUD_STACK, NULL, 4, &aud_h, 0) != pdPASS) { aud_h = NULL; return false; }
+  Serial.printf("[music] audio worker created, stack %uK; internal largest block now %uK\n", kb(AUD_STACK), kb(int_largest()));
+  return true;
 }
 
 // ---------------- control (UI task) ----------------
-static bool session_begin(int idx, int32_t start_ms) {
-  if (rec.state != REC_IDLE || rec_playing || talk_playing) { set_msg("Recorder is busy"); return false; }
-  if (!rec_sd_ready()) { set_msg("No SD card"); return false; }
-  // v32: internal RAM first, PSRAM if internal is fragmented (SD reads bounce through the driver's DMA buffer); all freed when playback stops
+static void free_session_bufs() {
+  heap_caps_free(mbuf); heap_caps_free(pcm); heap_caps_free(dec); heap_caps_free(ob); mbuf = NULL; pcm = NULL; dec = NULL; ob = NULL;
+}
+static void drop_i2s() { if (tx) { i2s_channel_disable(tx); i2s_del_channel(tx); tx = NULL; } digitalWrite(M_PA, LOW); }
+// v55: every session buffer: internal RAM first, PSRAM when internal is fragmented; the first one that fits nowhere is named in `why`
+static bool alloc_session_bufs(char *why, size_t wn) {
+  free_session_bufs();
   mbuf = (uint8_t *)heap_caps_aligned_alloc(4, MBUF_SZ, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   if (!mbuf) mbuf = (uint8_t *)heap_caps_aligned_alloc(4, MBUF_SZ, MALLOC_CAP_SPIRAM);
+  if (!mbuf) { snprintf(why, wn, "No memory: need %uK read buffer, largest block %uK", kb(MBUF_SZ), kb(int_largest())); return false; }
   pcm = (int16_t *)heap_caps_malloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!pcm) pcm = (int16_t *)heap_caps_malloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+  if (!pcm) { snprintf(why, wn, "No memory: need %uK decode buffer, largest block %uK", kb(MINIMP3_MAX_SAMPLES_PER_FRAME * 2), kb(int_largest())); return false; }
   dec = (mp3dec_t *)heap_caps_malloc(sizeof(mp3dec_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!dec) dec = (mp3dec_t *)heap_caps_malloc(sizeof(mp3dec_t), MALLOC_CAP_SPIRAM);
-  ob = (int16_t *)malloc(OB_FRAMES * sizeof(int16_t));
-  auto fail = [&](const char *m) { set_msg(m); heap_caps_free(mbuf); heap_caps_free(pcm); heap_caps_free(dec); free(ob); mbuf = NULL; pcm = NULL; dec = NULL; ob = NULL; if (tx) { i2s_channel_disable(tx); i2s_del_channel(tx); tx = NULL; } digitalWrite(M_PA, LOW); return false; };
-  if (!mbuf || !pcm || !dec || !ob) return fail("Out of memory");
-  pinMode(M_PA, OUTPUT); digitalWrite(M_PA, LOW);
-  i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
-  cc.dma_desc_num = 12; cc.dma_frame_num = 480; cc.auto_clear = true;   // ~130 ms of audio buffered: rides out SD read hiccups
-  if (i2s_new_channel(&cc, &tx, NULL) != ESP_OK) { tx = NULL; return fail("Audio port busy"); }
-  i2s_std_config_t sc = {
-    .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(OUT_HZ),
-    .slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
-    .gpio_cfg = { .mclk = M_MCK, .bclk = M_BCK, .ws = M_WS, .dout = M_DOUT, .din = I2S_GPIO_UNUSED, .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false } },
-  };
-  sc.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
-  if (i2s_channel_init_std_mode(tx, &sc) != ESP_OK || i2s_channel_enable(tx) != ESP_OK) return fail("Audio port error");
-  if (!dac_h) dac_h = es8311_create(I2C_NUM_0, ES8311_ADDRRES_0);
+  if (!dec) { snprintf(why, wn, "No memory: need %uK decoder, largest block %uK", kb(sizeof(mp3dec_t)), kb(int_largest())); return false; }
+  ob = (int16_t *)heap_caps_malloc(OB_FRAMES * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!ob) ob = (int16_t *)heap_caps_malloc(OB_FRAMES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+  if (!ob) { snprintf(why, wn, "No memory: need %uK audio buffer, largest block %uK", kb(OB_FRAMES * 2), kb(int_largest())); return false; }
+  return true;
+}
+// I2S port: three tries with fewer DMA buffers (each buffer is a separate internal-RAM block), then the error code is shown
+static esp_err_t open_i2s() {
+  static const int descs[3] = {12, 8, 5};
+  esp_err_t e = ESP_FAIL;
+  for (int k = 0; k < 3; k++) {
+    drop_i2s();
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    cc.dma_desc_num = descs[k]; cc.dma_frame_num = 480; cc.auto_clear = true;   // 12 x 480 = ~130 ms of audio buffered: rides out SD read hiccups
+    e = i2s_new_channel(&cc, &tx, NULL);
+    if (e != ESP_OK) { tx = NULL; delay(60); continue; }
+    i2s_std_config_t sc = {
+      .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(OUT_HZ),
+      .slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+      .gpio_cfg = { .mclk = M_MCK, .bclk = M_BCK, .ws = M_WS, .dout = M_DOUT, .din = I2S_GPIO_UNUSED, .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false } },
+    };
+    sc.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
+    e = i2s_channel_init_std_mode(tx, &sc);
+    if (e == ESP_OK) e = i2s_channel_enable(tx);
+    if (e == ESP_OK) { if (k) Serial.printf("[music] I2S opened with %d DMA buffers (internal RAM is fragmented)\n", descs[k]); return ESP_OK; }
+    delay(60);
+  }
+  drop_i2s();
+  return e;
+}
+// codec: init, and on failure forget the handle (stale I2C state after the recorder / a reset), create it again and retry once
+static esp_err_t open_codec() {
   const es8311_clock_config_t clk = { .mclk_inverted = false, .sclk_inverted = false, .mclk_from_mclk_pin = true, .mclk_frequency = OUT_HZ * 256, .sample_frequency = OUT_HZ };
-  if (!dac_h || es8311_init(dac_h, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK ||
-      es8311_write_reg_pub(dac_h, 0x32, (uint8_t)constrain(vol_reg(), 0, 255)) != ESP_OK || es8311_microphone_config(dac_h, false) != ESP_OK)
-    return fail("Speaker chip error");
+  esp_err_t e = ESP_FAIL;
+  for (int k = 0; k < 2; k++) {
+    if (k && dac_h) { es8311_delete(dac_h); dac_h = NULL; delay(30); }
+    if (!dac_h) dac_h = es8311_create(I2C_NUM_0, ES8311_ADDRRES_0);
+    if (!dac_h) { e = ESP_ERR_NO_MEM; continue; }
+    e = es8311_init(dac_h, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16);
+    if (e == ESP_OK) e = es8311_write_reg_pub(dac_h, 0x32, (uint8_t)constrain(vol_reg(), 0, 255));
+    if (e == ESP_OK) e = es8311_microphone_config(dac_h, false);
+    if (e == ESP_OK) return ESP_OK;
+  }
+  return e;
+}
+static bool session_begin(int idx, int32_t start_ms) {
+  if (rec.state != REC_IDLE || rec_playing || talk_playing) { set_fail("Recorder is busy - stop it first"); return false; }
+  auto fail = [&](const char *m) { set_fail(m); free_session_bufs(); drop_i2s(); return false; };
+  if (!rec_sd_ready() && !rec_sd_recover()) {
+    char m[72]; snprintf(m, sizeof m, "SD not mounted: %.42s", rec.sd[0] ? rec.sd : "no card answered"); return fail(m);
+  }
+  char why[72] = "";
+  if (!audio_task_ensure()) { snprintf(why, sizeof why, "No memory: need %uK for the audio task, largest block %uK", kb(AUD_STACK), kb(int_largest())); return fail(why); }
+  // v55: up to 3 tries (a freed container / a finished task may release a block a moment later) before giving up with the exact size
+  bool got = false;
+  for (int k = 0; k < 3 && !got; k++) { if (k) delay(120); got = alloc_session_bufs(why, sizeof why); }
+  if (!got) return fail(why);
+  pinMode(M_PA, OUTPUT); digitalWrite(M_PA, LOW);
+  esp_err_t e = open_i2s();
+  if (e != ESP_OK) { char m[72]; snprintf(m, sizeof m, "Audio port error: %s (internal largest %uK)", esp_err_to_name(e), kb(int_largest())); return fail(m); }
+  e = open_codec();
+  if (e != ESP_OK) { char m[72]; snprintf(m, sizeof m, "Speaker chip error: %s", e == ESP_ERR_NO_MEM ? "no memory" : esp_err_to_name(e)); return fail(m); }
   digitalWrite(M_PA, HIGH);
   quit_req = false; cmd = 0; seek_ms = -1; jump_idx = -1; ob_n = 0; fade = 0; first_ms = start_ms; mus.cur = idx;
-  running = true; mus.playing = true; set_msg("");
-  if (xTaskCreatePinnedToCore(audio_task, "music", 24576, NULL, 4, NULL, 0) != pdPASS) { running = false; mus.playing = false; return fail("Out of memory"); }
-  Serial.printf("[music] start: free internal %uK, largest %uK\n", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+  running = true; mus.playing = true; set_msg(""); last_fail[0] = 0;
+  xTaskNotifyGive(aud_h);   // wake the worker: it runs audio_session()
+  Serial.printf("[music] start: free internal %uK, largest %uK, PSRAM %uK\n", kb(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), kb(int_largest()), kb(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
   return true;
 }
 
@@ -466,3 +535,10 @@ void music_cycle_repeat() {
   music_save_state();
 }
 bool music_active() { return running && !quit_req; }
+
+// v55: one line for Settings > Storage: is the audio worker held, and why the last Play failed
+void music_diag(char *o, size_t n) {
+  if (last_fail[0]) snprintf(o, n, "FAIL: %s", last_fail);
+  else if (aud_h) snprintf(o, n, "ready, %uK task kept", kb(AUD_STACK));
+  else snprintf(o, n, "no audio task yet");
+}

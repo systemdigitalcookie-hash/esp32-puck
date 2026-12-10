@@ -399,6 +399,19 @@ bool rec_sd_remount(char *o, size_t n) {
   return sd_ok;
 }
 
+// v55: for the music player only: forget a sticky "SD failed" flag, unmount and mount again (no format, no write-test side effects on the recorder).
+// Called when Play finds no card / can't open a file although music worked before; true when the card is mounted afterwards.
+extern "C" bool rec_sd_recover() {
+  if (rec.state != REC_IDLE || rec_writer_alive || rec_playing) return sd_ok;
+  xSemaphoreTakeRecursive(sd_mtx(), portMAX_DELAY);
+  Serial.println("[sd] music: recovering the card (unmount + mount)");
+  SD_MMC.end(); sd_ok = false; sd_failed = false; sd_fellback = false; rec.sd[0] = 0;
+  sd_ok = sd_mount_try();
+  if (!sd_ok && !rec.sd[0]) snprintf(rec.sd, sizeof rec.sd, "No SD card");
+  xSemaphoreGiveRecursive(sd_mtx());
+  return sd_ok;
+}
+
 // v34: is the mounted card really still there? One raw sector read (a real bus command, not FatFs's cache). A card pulled out and
 // put back is re-powered and no longer in transfer state, so this fails and the next mount starts from scratch.
 // v35: /rec must be a FOLDER. A plain file called "rec"/"REC" at the card root (e.g. copied from a PC) made exists() true, so mkdir was

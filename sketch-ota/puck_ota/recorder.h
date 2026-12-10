@@ -58,6 +58,7 @@ extern volatile int g_spk_volume;   // 0..100, applied at next playback start
 extern volatile int g_mic_gain;     // total mic gain dB 0..60 (PGA <=33 dB + ES7210 digital), applied at next mic open
 uint64_t rec_free_bytes();
 bool rec_sd_remount(char *o, size_t n);
+extern "C" bool rec_sd_recover();   // v55: music player: forget a sticky SD failure and mount again
 extern volatile int rec_cpu_pin;   // v47: >0 while the SD card is being mounted: ps_tick() keeps the CPU at 240 MHz and leaves the clock alone
 const char *rec_sd_mode();   // v38
 void rec_sd_early_mount();   // v36: call in setup() before anything mounts FFat (keeps the SD card on FatFs drive 0)

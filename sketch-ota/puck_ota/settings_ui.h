@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include "wifi_ui.h"
 #include "storage_ui.h"
+#include "music_player.h"
 #include "FFat.h"
 #include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
@@ -139,11 +140,11 @@ static uint64_t mem_fat_tot = 0, mem_fat_free = 0; static uint32_t mem_fat_t = 0
 static int sd_remount_n = 0; static bool st_err_scrolled = false;
 static void sd_remount_cb(lv_event_t *e) {   // v33; v41: always shows something - "Mounting...", then the full result on the SD card line (with a try counter)
   lv_obj_t *l = (lv_obj_t *)lv_event_get_user_data(e); char m[520];
-  ui_set_text(l, "Mounting..."); if (sub_val[8]) ui_set_text(sub_val[8], "Mounting the card, a few seconds..."); lv_refr_now(NULL);
+  ui_set_text(l, "Mounting..."); if (sub_val[ST_NROWS]) ui_set_text(sub_val[ST_NROWS], "Mounting the card, a few seconds..."); lv_refr_now(NULL);
   bool ok = rec_sd_remount(m, sizeof m);
   sd_remount_n++;
   char r[560]; snprintf(r, sizeof r, "[try %d] %s", sd_remount_n, m[0] ? m : "no result");
-  if (sub_val[8]) { ui_set_text(sub_val[8], r); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(ok ? C_TEXT : C_RED), 0); if (!ok) storage_scroll_to_text(); }
+  if (sub_val[ST_NROWS]) { ui_set_text(sub_val[ST_NROWS], r); lv_obj_set_style_text_color(sub_val[ST_NROWS], lv_color_hex(ok ? C_TEXT : C_RED), 0); if (!ok) storage_scroll_to_text(); }
   ui_set_text(l, ok ? "SD mounted" : "Remount SD");
   lv_refr_now(NULL);
 }
@@ -268,9 +269,12 @@ static void sub_refresh() {   // 1 Hz live values
         else { char e[48]; rec_sd_fs_text(e, sizeof e); fmt_mb(t, sizeof t, cs); snprintf(b, sizeof b, "%s card, %s", t, e[0] ? e : "size unreadable - check card on a PC"); }   // v35
       }
       else snprintf(b, sizeof b, "%s", rec.sd[0] ? rec.sd : "not checked yet");
-      { char d[560]; if (sd_remount_n) snprintf(d, sizeof d, "[try %d] %s", sd_remount_n, b); else snprintf(d, sizeof d, "%s", b);
-        ui_set_text(sub_val[8], d); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(!strncmp(b, "OK", 2) ? C_TEXT : C_RED), 0);
-        if (strncmp(b, "OK", 2) && !st_err_scrolled) { st_err_scrolled = true; storage_scroll_to_text(); } } }   // v52: show the error first, once
+      { char d[640], mf[80]; music_diag(mf, sizeof mf); bool mfail = !strncmp(mf, "FAIL", 4);   // v55: the last reason music could not start, in full
+        if (sd_remount_n) snprintf(d, sizeof d, "[try %d] %s", sd_remount_n, b); else snprintf(d, sizeof d, "%s", b);
+        if (mfail) { size_t l = strlen(d); snprintf(d + l, sizeof d - l, "\nMusic %s", mf); }
+        ui_set_text(sub_val[ST_NROWS], d); lv_obj_set_style_text_color(sub_val[ST_NROWS], lv_color_hex(!strncmp(b, "OK", 2) && !mfail ? C_TEXT : C_RED), 0);
+        ui_set_text(sub_val[8], mfail ? "FAILED (see text)" : mf); lv_obj_set_style_text_color(sub_val[8], lv_color_hex(mfail ? C_RED : C_TEXT), 0);
+        if ((strncmp(b, "OK", 2) || mfail) && !st_err_scrolled) { st_err_scrolled = true; storage_scroll_to_text(); } } }   // v52: show the error first, once
     uint32_t hf = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), hl = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     snprintf(b, sizeof b, "%u KB, max %u KB", (unsigned)(hf / 1024), (unsigned)(hl / 1024)); ui_set_text(sub_val[4], b);
     lv_obj_set_style_text_color(sub_val[4], lv_color_hex(hl < 45000 ? C_RED : C_TEXT), 0);   // below ~45 KB a TLS update may not fit

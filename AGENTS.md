@@ -36,3 +36,5 @@
   Building LVGL for the sim from scratch currently fails (stub Arduino.h is C++); copy an existing tests/sim/work/lv.a into a fresh clone.
 - v55: idle power (power_save.h: calm state after 10 s untouched = 80 MHz + max Wi-Fi sleep, Settings > Battery "Now:" line, Wi-Fi retry backoff in wifi_net.h).
 - Settings > Storage layout lives in `storage_ui.h`; `tests/sim/run.sh storage shots` renders it with a 440-char SD error (edge-tap check + scroll/overlap asserts). SD diagnostics: `sd_test_util.h` (host test `tests/sd_cmp_test.c`).
+
+- Music vs games (v55): the audio worker task (24 KB internal-RAM stack) is created ONCE at boot (`music_init` -> `audio_task_ensure`) and kept; do not go back to creating it per Play: after games ran, internal RAM was fragmented and that one 24 KB block no longer existed ("Out of memory", music dead until reboot). Music errors must say the real reason and sizes (`set_fail`, shown on the Music page and in Settings > Storage "Music" row). New games must free everything in their teardown; `tests/sim/run.sh leak` opens/closes every `gh_games[]` entry 16x and fails on any growth.

@@ -1,5 +1,5 @@
 // v52: Settings > Storage layout (shared by the firmware and tests/sim/sim_storage.cpp, so the simulator renders the real thing).
-// The 8 value rows and the SD card message live in ONE vertical scroll area; the Remount SD button is fixed below it, so a long error
+// The 9 value rows and the SD card message live in ONE vertical scroll area; the Remount SD button is fixed below it, so a long error
 // (the exact mismatch, raw sector probe, power note ... up to ~500 chars) can never be hidden behind the button - scroll to read it.
 // Edge-tap rule: button object 108x40 + 4 px ext. click area = 116x48 hit, centred at x=180, y 269..317: its corners are 149 px from the centre.
 #pragma once
@@ -9,12 +9,12 @@
 #define ST_AREA_W 236
 #define ST_AREA_H 202
 #define ST_ROW 22
-#define ST_NROWS 8
+#define ST_NROWS 9
 #define ST_BTN_Y 273
 static lv_obj_t *st_sc = NULL;   // the scroll area
 static int st_text_y = ST_NROWS * ST_ROW + 8;
 static lv_obj_t *storage_build(lv_obj_t *parent, lv_obj_t **vals, lv_event_cb_t remount_cb, lv_obj_t **btn_lbl) {
-  static const char *keys[ST_NROWS] = {"Recordings", "Rec. space", "Rec. time", "Internal FAT", "Free RAM", "RAM since boot", "PSRAM", "App slot"};
+  static const char *keys[ST_NROWS] = {"Recordings", "Rec. space", "Rec. time", "Internal FAT", "Free RAM", "RAM since boot", "PSRAM", "App slot", "Music"};
   lv_obj_t *sc = lv_obj_create(parent); lv_obj_remove_style_all(sc); st_sc = sc;
   lv_obj_set_size(sc, ST_AREA_W, ST_AREA_H); lv_obj_set_pos(sc, ST_AREA_X, ST_AREA_Y);
   lv_obj_set_scroll_dir(sc, LV_DIR_VER); lv_obj_set_scrollbar_mode(sc, LV_SCROLLBAR_MODE_AUTO);

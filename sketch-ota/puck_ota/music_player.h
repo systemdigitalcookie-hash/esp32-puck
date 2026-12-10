@@ -20,7 +20,7 @@ struct MusicInfo {
   volatile int repeat;          // PL_REP_*
   volatile uint32_t seq;        // bumps whenever the track / library / error text changes (UI refresh trigger)
   volatile int meta_done;       // tracks whose ID3 title/artist has been read (UI refreshes rows while this grows)
-  char msg[48];                 // short status / error text
+  char msg[72];                 // short status / error text (v55: up to two lines on the Music page)
 };
 extern MusicInfo mus;
 
@@ -38,4 +38,5 @@ void music_toggle_shuffle();
 void music_cycle_repeat();
 void music_stop_for_rec();                  // blocking; the recorder / mic test / voice playback are about to take the I2S port + codec
 bool music_active();                        // audio running right now (blocks auto deep sleep)
-void music_save_state();                    // NVS: last track, position, volume, shuffle, repeat
+void music_save_state();
+void music_diag(char *o, size_t n);         // v55: "ready, 24K task kept" / "FAIL: <last reason>" for Settings > Storage                    // NVS: last track, position, volume, shuffle, repeat
