@@ -310,7 +310,9 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
   i2c_w(0x15, 0xA5, 0x03);                             // touch controller (CST816S) deep sleep; reset wakes it at next boot
   pw_codecs_down();                                    // ES8311 + ES7210 power-down
   pinMode(9, OUTPUT); digitalWrite(9, LOW);            // speaker amp off
-  if (!strcmp(rec.storage, "SD")) SD_MMC.end();        // release the card (it cannot be powered off: no switch on the board)
+  SD_MMC.end();                                        // release the card (it cannot be powered off: no switch on the board); v57: whatever the recorder thinks, music may have mounted it
+  if (i2c_ack(0x6B)) i2c_w(0x6B, 0x08, 0x00);   // v57: IMU (QMI8658) sensors off, in case anything left them running
+  WiFi.disconnect(false); WiFi.mode(WIFI_OFF);         // v57: radio stopped cleanly before the deep sleep
   pinMode(EXAMPLE_LCD_PIN_NUM_RST, OUTPUT); digitalWrite(EXAMPLE_LCD_PIN_NUM_RST, HIGH);
   pinMode(ESP_PANEL_LCD_SPI_IO_CS, OUTPUT); digitalWrite(ESP_PANEL_LCD_SPI_IO_CS, HIGH);
   for (gpio_num_t g : PW_HOLD_LOW) gpio_hold_en(g);    // keep backlight / amp off and the panel idle through deep sleep

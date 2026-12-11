@@ -215,6 +215,7 @@ static void time_tick() {
 }
 
 static void ps_now_text(char *o, size_t n);   // power_save.h (v55)
+static void ps_hour_text(char *o, size_t n); static const char *ps_block_reason(); static void ps_cycle_poff(); static const char *ps_poff_text();   // v57
 static void ps_cycle_screen();   // power_save.h (included after the game hub)
 static const char *ps_screen_text();
 static void ps_toggle_saver();   // v44

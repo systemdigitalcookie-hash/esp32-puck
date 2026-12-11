@@ -18,6 +18,7 @@
 #define SB_SLEEP_MS  3000   // hold this long for deep sleep
 #define SB_DBL_MS    300    // v48: a second press must start within this long after the first release to count as a double press
 static bool sb_off = false;
+static uint32_t sb_tw_t = 0; static uint8_t sb_ghost = 0;   // v57: millis() of the last tap-wake (0 = the screen was woken by BOOT / is on normally); consecutive tap-wakes nobody followed up
 static bool sb_tapwake = false;             // v44: the screen went off by the auto timeout (not the button): a tap wakes it until deep sleep                 // screen is off: loop() skips Lvgl_Loop()
 static bool sb_level = false, sb_raw = false, sb_armed = false;
 static int sb_stage = 0;                    // 0 = short so far, 1 = home fired, 2 = sleep requested
@@ -41,7 +42,7 @@ static void sb_screen(bool on) {
     Serial.println("[button] screen off");
   } else {
     LCD_Power(true);
-    sb_off = false; sb_tapwake = false; lv_disp_trig_activity(NULL);
+    sb_off = false; sb_tapwake = false; sb_tw_t = 0; lv_disp_trig_activity(NULL);
     lv_obj_invalidate(lv_scr_act());        // repaint everything before the light comes back
     lv_refr_now(NULL);
     Set_Backlight_Pos(g_bright);
@@ -52,7 +53,7 @@ static void sb_init() { pinMode(SB_PIN, INPUT_PULLUP); }
 static void sb_poll() {
   uint32_t now = millis();
   if (sb_off && sb_tapwake && Touch_interrupts && now - sb_off_t > 500) {   // v44: tap to wake (touch INT fired while the screen is off)
-    Touch_interrupts = 0; g_touch_block_until = now + 450; sb_screen(true); Serial.println("[button] tap wake"); return;
+    Touch_interrupts = 0; g_touch_block_until = now + 450; sb_screen(true); sb_tw_t = now ? now : 1; Serial.println("[button] tap wake"); return;
   }
   bool raw = digitalRead(SB_PIN) == LOW;
   if (raw != sb_raw) { sb_raw = raw; sb_raw_t = now; }

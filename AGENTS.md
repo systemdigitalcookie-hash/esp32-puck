@@ -34,6 +34,7 @@
 - Games hub (v51): vertical scrolling list (230x192 box at y 84, all corners inside the safe circle, 4 rows of 48 px visible, always-on thin scrollbar); title/subtitle
   are single-line LONG_DOT labels with fixed widths; keep hub subtitles <= 22 chars (`apps check` asserts no label overlap, single line, <= 22 chars, last row reachable).
   Building LVGL for the sim from scratch currently fails (stub Arduino.h is C++); copy an existing tests/sim/work/lv.a into a fresh clone.
+- v57: idle power-off (power_save.h g_off_ms, Settings > Battery "Off 1 h" button), ghost tap-wake guard, Wi-Fi radio parked after 3 min screen-off, last-hour drain + "Blocks sleep:" line; music track without audio = error.
 - v55: idle power (power_save.h: calm state after 10 s untouched = 80 MHz + max Wi-Fi sleep, Settings > Battery "Now:" line, Wi-Fi retry backoff in wifi_net.h).
 - Settings > Storage layout lives in `storage_ui.h`; `tests/sim/run.sh storage shots` renders it with a 440-char SD error (edge-tap check + scroll/overlap asserts). SD diagnostics: `sd_test_util.h` (host test `tests/sd_cmp_test.c`).
 
