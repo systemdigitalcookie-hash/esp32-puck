@@ -37,6 +37,7 @@ void music_set_volume(int v, bool save);
 void music_toggle_shuffle();
 void music_cycle_repeat();
 void music_stop_for_rec();                  // blocking; the recorder / mic test / voice playback are about to take the I2S port + codec
+bool music_scanning();                     // v60: library scan running (SD reads)
 bool music_active();                        // audio running right now (blocks auto deep sleep)
 void music_save_state();
 void music_diag(char *o, size_t n);         // v55: "ready, 24K task kept" / "FAIL: <last reason>" for Settings > Storage                    // NVS: last track, position, volume, shuffle, repeat

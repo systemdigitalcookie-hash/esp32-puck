@@ -538,6 +538,7 @@ void music_cycle_repeat() {
   music_save_state();
 }
 bool music_active() { return running && !quit_req; }
+bool music_scanning() { return scan_busy; }   // v60: library scan reading the SD card (blocks light sleep)
 
 // v55: one line for Settings > Storage: is the audio worker held, and why the last Play failed
 void music_diag(char *o, size_t n) {

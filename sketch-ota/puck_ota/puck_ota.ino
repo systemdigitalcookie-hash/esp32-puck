@@ -222,6 +222,8 @@ static void ps_cycle_screen();   // power_save.h (included after the game hub)
 static const char *ps_screen_text();
 static void ps_toggle_saver();   // v44
 static const char *ps_saver_text();
+#include "psx_ui.h"     // v60 Power saver details page
+static int ps_psx_get(); static bool ps_master_on(); static bool ps_storm_on(); static void ps_toggle_psx(int bit);   // power_save.h (v60)
 #include "settings_ui.h"
 #include "games_hub.h"
 #include "music_ui.h"   // v25
@@ -391,6 +393,7 @@ void loop() {
   int sx = lv_obj_get_scroll_x(tv);
   bool settled = sx % 360 == 0;
   ps_tick();   // v30
+  ps_lv_periods();   // v60: calm LVGL periods, restored on the first touch
   pw_tick(sb_off, sb_off_t, settled, sub_kind == SET_BATTERY);   // v19: battery poll, sleep request, auto sleep, low battery
   ui_settled = settled;
   static bool want_slow = false;
@@ -430,5 +433,5 @@ void loop() {
     } else if (gh_cur < 0) fps_t = now;
   }
   if (!ps_light_sleep())   // v59: light sleep when the screen is off and everything is idle
-  vTaskDelay(pdMS_TO_TICKS(sb_off ? 20 : (gh_cur >= 0 && !gh_light() ? 1 : (ps_quiet_now ? 10 : 5))));   // v55: screen off 20 ms (BOOT debounce is 30), untouched + idle 10 ms   // v51: the pet is a calm game
+  vTaskDelay(pdMS_TO_TICKS(sb_off ? 20 : (gh_cur >= 0 && !gh_light() ? 1 : (ps_quiet_now ? (psx(PSX_CALM) && !lv_anim_count_running() ? 20 : 10) : 5))));   // v60: 20 ms on a calm static face   // v55: screen off 20 ms (BOOT debounce is 30), untouched + idle 10 ms   // v51: the pet is a calm game
 }

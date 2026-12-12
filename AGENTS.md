@@ -41,3 +41,11 @@
 - Settings > Storage layout lives in `storage_ui.h`; `tests/sim/run.sh storage shots` renders it with a 440-char SD error (edge-tap check + scroll/overlap asserts). SD diagnostics: `sd_test_util.h` (host test `tests/sd_cmp_test.c`).
 
 - Music vs games (v55): the audio worker task (24 KB internal-RAM stack) is created ONCE at boot (`music_init` -> `audio_task_ensure`) and kept; do not go back to creating it per Play: after games ran, internal RAM was fragmented and that one 24 KB block no longer existed ("Out of memory", music dead until reboot). Music errors must say the real reason and sizes (`set_fail`, shown on the Music page and in Settings > Storage "Music" row). New games must free everything in their teardown; `tests/sim/run.sh leak` opens/closes every `gh_games[]` entry 16x and fails on any growth.
+
+## v60 power review (second pass)
+- power_logic.h: pure decisions (light-sleep blockers, wake-storm guard, 10 s accounting dt cap, idle power-off, calm refresh) unit-tested by `tests/sim/run.sh power`.
+- Power saver details (long-press "Saver" in Settings > Battery, psx_ui.h, NVS "psx" bits: 1 light sleep, 2 Wi-Fi radio TX/listen, 4 calm screen, 8 deep-sleep pins/VDD_SPI). All need the master Saver on.
+- Light sleep: the touch INT ISR is masked while GPIO4 is armed as a LOW-level wake source (else level-ISR storm -> IWDT); a GPIO wake with BOOT high counts as a tap.
+- Listen interval is applied in wifi_net.h wn_try() (begin(..., connect=false) + set_config + esp_wifi_connect) because WiFi.begin() resets it.
+- Music library scan blocks light sleep. Wake storm (>12 tap wakes/min) turns tap-wake off until real use; 8 early wakes in a row -> 30 s no light sleep.
+- Port note (Li Li's puck-home): power.h unchanged in v60.

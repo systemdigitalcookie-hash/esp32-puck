@@ -9,6 +9,7 @@
 #pragma once
 #include "esp_sleep.h"
 #include "driver/gpio.h"
+#include "power_logic.h"
 
 // ---------------- energy log ----------------
 struct ELog { uint32_t magic, t0; uint16_t rem0, sl_rem; uint32_t sec[3]; float mah[3]; uint32_t sl_epoch; uint8_t sl, pend; };
@@ -38,7 +39,7 @@ static void el_sleep() {  // just before deep sleep
 }
 static void el_tick(uint32_t now) {   // ~4 Hz from ps_tick
   if (!el_loaded) return;
-  uint32_t dt = el_last ? now - el_last : 0; el_last = now; if (dt > 2000) dt = 0;
+  uint32_t dt = ps_dt(el_last, now); el_last = now;   // v60: 10 s cap (light sleep slices are > 2 s)
   if (!g_bat.ok || !g_bat.present) return;
   if (!el_on_batt()) { el.pend = 1; return; }
   if (el.pend) el_reset();

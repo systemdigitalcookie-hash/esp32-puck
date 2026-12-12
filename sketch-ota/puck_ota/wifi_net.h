@@ -31,6 +31,7 @@ static volatile int wn_radio_err = 0, wn_scan_rc = 0;
 static uint32_t wn_ram0_k = 0;
 static char wn_boot_info[40] = "";   // v29: how the last auto-connect went, e.g. "Auto: 2 saved, tried 1, err 15" (shown in Settings > Wi-Fi when offline)
 static volatile bool wn_hold = false;  // v30: screen off and idle -> skip the offline reconnect retries (set by power_save.h)
+static volatile uint16_t wn_listen = 0; // v60: STA listen interval (beacons) for the next connect, set by power_save.h (0 = driver default 3)
 static volatile bool wn_kick = false; // v29: retry the saved networks right now (portal just closed)
 static void wn_diag(char *o, size_t n) {   // short enough for one 240 px line, e.g. "Radio ok | scan 0 | AP | RAM 52/30K"
   char r[12]; if (wn_radio_ok) snprintf(r, sizeof r, "ok"); else snprintf(r, sizeof r, "ERR %d", wn_radio_err);
@@ -135,7 +136,10 @@ static bool wn_try(const char *ssid, const char *pass, uint32_t ms) {
   WiFi.mode(WIFI_STA);
   if (WiFi.status() == WL_CONNECTED) { WiFi.disconnect(false, false); delay(150); }
   wn_disc_reason = 0;
-  WiFi.begin(ssid, pass && pass[0] ? pass : NULL);
+  // v60: begin without connecting, then add the listen interval (WiFi.begin rebuilds the STA config with listen_interval 0), then connect
+  WiFi.begin(ssid, pass && pass[0] ? pass : NULL, 0, NULL, false);
+  { wifi_config_t c; if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) { c.sta.listen_interval = wn_listen; esp_wifi_set_config(WIFI_IF_STA, &c); } }
+  esp_wifi_connect();
   uint32_t t0 = millis();
   while (millis() - t0 < ms) {
     if (WiFi.status() == WL_CONNECTED) { Serial.printf("[wifi] connected \"%s\" %s %d dBm\n", ssid, WiFi.localIP().toString().c_str(), WiFi.RSSI()); return true; }

@@ -12,16 +12,20 @@
 #include "esp_sleep.h"
 #include "esp_wifi.h"
 #include "driver/gpio.h"
+#include "power_logic.h"
 static uint32_t g_scr_ms = 60000;   // screen auto-off; 0 = never
 static uint32_t g_off_ms = 3600000;   // v57: idle power-off (deep sleep, BOOT wakes) after this long without a real interaction; 0 = never; never on USB / charger
 static bool g_saver = true;         // v44 Power saver
-bool ps_saver_on() { return g_saver; }
+static int g_psx = PSX_ALL;          // v60: Power saver details (power_logic.h PSX_*), NVS "psx"
+static bool psx(int bit) { return g_saver && (g_psx & bit); }
+bool ps_saver_on() { return psx(PSX_DEEP); }   // v60: deep-sleep pin parking + VDD_SPI off (power.h pw_deep_extras)
 static bool ps_dimmed = false, ps_low = false;
 static uint32_t ps_real_t = 0;       // v57: millis() of the last REAL interaction (a tap that only woke the screen does not count)
 static bool ps_wifi_parked = false;  // v57: Wi-Fi radio switched off after the screen was off for a few minutes (no deep sleep yet)
 static bool ps_quiet_now = false;   // v55: screen on but untouched and nothing busy -> 80 MHz, max Wi-Fi sleep, slower loop
+static WsGuard ps_ws = {};            // v60 wake-storm guard (power_logic.h)
 static int ps_wps = -1;             // Wi-Fi power-save mode we set: 1 normal modem sleep, 2 max
-static void ps_load() { Preferences p; if (p.begin("puck", true)) { g_scr_ms = (uint32_t)p.getInt("scr", 60000); g_saver = p.getInt("saver", 1) != 0; g_off_ms = (uint32_t)p.getInt("poff", 3600000); p.end(); } }
+static void ps_load() { Preferences p; if (p.begin("puck", true)) { g_scr_ms = (uint32_t)p.getInt("scr", 60000); g_saver = p.getInt("saver", 1) != 0; g_off_ms = (uint32_t)p.getInt("poff", 3600000); g_psx = p.getInt("psx", PSX_ALL) & PSX_ALL; p.end(); } wn_listen = psx(PSX_RADIO) ? 6 : 0; }
 static void ps_cycle_screen() {     // 30 s -> 1 min -> 2 min -> 5 min -> never
   g_scr_ms = g_scr_ms == 30000 ? 60000 : g_scr_ms == 60000 ? 120000 : g_scr_ms == 120000 ? 300000 : g_scr_ms == 300000 ? 0 : 30000;
   Preferences p; if (p.begin("puck", false)) { p.putInt("scr", (int)g_scr_ms); p.end(); }
@@ -32,6 +36,10 @@ static void ps_cycle_poff() {      // 1 h -> 2 h -> never -> 15 min -> 30 min ->
 }
 static const char *ps_poff_text() { return g_off_ms == 900000 ? "Off 15 m" : g_off_ms == 1800000 ? "Off 30 m" : g_off_ms == 3600000 ? "Off 1 h" : g_off_ms == 7200000 ? "Off 2 h" : "Never off"; }
 static void ps_toggle_saver() { g_saver = !g_saver; Preferences p; if (p.begin("puck", false)) { p.putInt("saver", g_saver ? 1 : 0); p.end(); } }
+static void ps_toggle_psx(int bit) { g_psx ^= bit; Preferences p; if (p.begin("puck", false)) { p.putInt("psx", g_psx); p.end(); } }
+static int ps_psx_get() { return g_psx; }
+static bool ps_master_on() { return g_saver; }
+static bool ps_storm_on() { return ps_ws.tripped; }
 static const char *ps_saver_text() { return g_saver ? "Saver: on" : "Saver: off"; }
 static const char *ps_screen_text() { return g_scr_ms == 30000 ? "Off in 30 s" : g_scr_ms == 60000 ? "Off in 1 min" : g_scr_ms == 120000 ? "Off in 2 min" : g_scr_ms == 300000 ? "Off in 5 min" : "Never off"; }
 static bool ps_screen_hold_usb() { return g_bat.ok && (!g_bat.present || g_bat.charging || g_bat.full || g_bat.usb); }
@@ -59,16 +67,16 @@ static const char *ps_block_reason() {
   if (wn_portal_client()) return "Wi-Fi setup phone";
   if (fs_active()) return "file sharing";
   if (!strncmp(status_txt, "Updating", 8) || !strncmp(status_txt, "Checking", 8)) return "update check";
+  if (music_scanning()) return "music scan";
   return "";
 }
 // v57: last-hour statistics: twelve 5-minute bins (RAM: they restart after a deep sleep, which is a reboot)
 struct PsBin { uint32_t id; uint32_t t0; float mah0; uint32_t scr, mus, rec, fast; };
 static PsBin ps_bins[12]; static uint32_t ps_stat_t = 0;
 static void ps_stats_tick(uint32_t now) {
-  uint32_t id = now / 300000 + 1, dt = ps_stat_t ? now - ps_stat_t : 0; ps_stat_t = now;
+  uint32_t id = now / 300000 + 1, dt = ps_dt(ps_stat_t, now); ps_stat_t = now;
   PsBin *b = &ps_bins[id % 12];
   if (b->id != id) { memset(b, 0, sizeof *b); b->id = id; b->t0 = now; b->mah0 = g_bat_used_mah; }
-  if (dt > 2000) dt = 0;
   if (!sb_off) b->scr += dt;
   if (music_active()) b->mus += dt;
   if (rec.state != REC_IDLE) b->rec += dt;
@@ -109,12 +117,12 @@ static void ps_tick() {
   if (now - last < 250) return; last = now;
   bool dim_quiet = false;
   { uint32_t act = now - lv_disp_get_inactive_time(NULL);   // v57: last touch / button press; a tap-wake itself is not a real interaction (ghost touches on a desk must not keep the puck awake)
-    if (!(sb_tw_t && (int32_t)(act - sb_tw_t) < 700) && (int32_t)(act - ps_real_t) > 0) { ps_real_t = act; if (sb_tw_t) sb_ghost = 0; }
+    if (!(sb_tw_t && (int32_t)(act - sb_tw_t) < 700) && (int32_t)(act - ps_real_t) > 0) { ps_real_t = act; if (sb_tw_t) sb_ghost = 0; if (ps_ws.tripped) { ws_reset(ps_ws); Serial.println("[power] real use: tap-wake guard reset"); } }
     ps_stats_tick(now); el_tick(now); }
   if (plab_on) return;   // v58: the power lab sets screen / CPU / Wi-Fi itself
   if (!sb_off && sb_tw_t && (int32_t)(ps_real_t - sb_tw_t) < 0 && now - sb_tw_t > 15000 && !ps_screen_hold()) {   // woken by a tap, nobody touched it again: back to sleep after 15 s, not the full timeout
     sb_ghost++; sb_tw_t = 0; ps_dimmed = false; Serial.printf("[power] tap-wake with no follow-up (%d), screen off\n", (int)sb_ghost);
-    sb_screen(false); sb_tapwake = sb_ghost < 3;   // three in a row: stop tap-wake until BOOT is pressed, so deep sleep can proceed
+    sb_screen(false); sb_tapwake = sb_ghost < 3 && !ps_ws.tripped;   // three in a row: stop tap-wake until BOOT is pressed, so deep sleep can proceed
   }
   if (!sb_off) {
     uint32_t lim = g_scr_ms ? (gh_cur >= 0 && !gh_light() ? g_scr_ms * 3 : g_scr_ms) : 0;   // a game gets 3x (long thinking in chess); v51: not the pet (gh_light)
@@ -124,7 +132,7 @@ static void ps_tick() {
     } else if (idle < lim) {
       if (!ps_dimmed) { ps_dimmed = true; Set_Backlight_Pos(ps_dim_pos()); }
       dim_quiet = pw_idle_ok();
-    } else { ps_dimmed = false; Serial.println("[power] screen auto-off"); sb_screen(false); sb_tapwake = sb_ghost < 3; sb_tw_t = 0; }
+    } else { ps_dimmed = false; Serial.println("[power] screen auto-off"); sb_screen(false); sb_tapwake = sb_ghost < 3 && !ps_ws.tripped; sb_tw_t = 0; }
   } else ps_dimmed = false;
   bool idle_all = sb_off && pw_idle_ok();
   // v55: screen on, nobody touching it for 10 s, nothing running -> already "quiet" (was only after half the screen timeout, i.e. 30 s+)
@@ -134,12 +142,12 @@ static void ps_tick() {
   // v57: idle power-off. Deep sleep (BOOT wakes it: a reboot to the home face) after g_off_ms with no real interaction, whatever is keeping the puck awake
   // (music left playing, a stuck state, "Auto: off") - but not on USB / charger, while recording, updating or uploading.
   static bool off_req = false;
-  if (g_off_ms && g_bat.ok && g_bat.present && !ps_screen_hold_usb() && rec.state == REC_IDLE && !ota_active && !nu_active && !fs_active() && !off_req && (uint32_t)(now - ps_real_t) >= g_off_ms) {
+  if (poff_due(g_off_ms, now, ps_real_t, g_bat.ok && g_bat.present, ps_screen_hold_usb(), rec.state != REC_IDLE, ota_active, nu_active, fs_active(), off_req)) {
     off_req = true; Serial.printf("[power] idle %lu min with nothing touched: power off (deep sleep, BOOT wakes), blocked sleep by: %s\n", (unsigned long)(g_off_ms / 60000), ps_block_reason()[0] ? ps_block_reason() : "nothing");
     pw_request_sleep("idle power-off");   // pw_tick() shows "Sleeping" when the screen is on, stops music, saves state, powers everything down
   }
   // v57: screen off for 3 min and nothing running (deep sleep is later / off): switch the Wi-Fi radio off; it comes back (and reconnects) when the screen turns on
-  if (!ps_wifi_parked && idle_all && sb_off && now - sb_off_t > (g_saver ? 15000u : 180000u) && WiFi.getMode() != WIFI_OFF) {   // v59: 15 s grace with Power saver (light sleep needs the radio off)
+  if (!ps_wifi_parked && idle_all && sb_off && now - sb_off_t > (psx(PSX_LSLEEP) ? 15000u : 180000u) && WiFi.getMode() != WIFI_OFF) {   // v59: 15 s grace with Power saver (light sleep needs the radio off)
     WiFi.disconnect(false); WiFi.mode(WIFI_OFF); ps_wifi_parked = true; ps_wps = -1; Serial.println("[power] screen off + idle: Wi-Fi radio off");
   } else if (ps_wifi_parked && !sb_off) {
     ps_wifi_parked = false; WiFi.mode(WIFI_STA); wn_kick = true; Serial.println("[power] screen on: Wi-Fi radio back");
@@ -159,32 +167,44 @@ static void ps_tick() {
     int want = (quiet && g_saver) || idle_all || (g_saver && !nu_fast()) ? 2 : 1;   // v55: max modem sleep whenever nothing is transferring (was only when quiet); the Notion key page (phone browsing) keeps the faster mode
     if (want != ps_wps) { WiFi.setSleep(want == 2 ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM); ps_wps = want; }
   } else ps_wps = -1;
-  // v59: radio: TX power capped at 15 dBm with Power saver (19.5 dBm without); listen interval 6 beacons for max modem sleep (applies at the next association)
-  { static int txs = -1; static bool li_set = false;
-    if (WiFi.status() == WL_CONNECTED) { int want = g_saver ? 1 : 0; if (want != txs) { WiFi.setTxPower(g_saver ? WIFI_POWER_15dBm : WIFI_POWER_19_5dBm); txs = want; Serial.printf("[power] Wi-Fi TX %s\n", g_saver ? "15 dBm" : "19.5 dBm"); } }
-    else { txs = -1;
-      if (!li_set && (WiFi.getMode() & WIFI_MODE_STA)) { wifi_config_t c; if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) { uint16_t li = g_saver ? 6 : 0; if (c.sta.listen_interval != li) { c.sta.listen_interval = li; esp_wifi_set_config(WIFI_IF_STA, &c); } li_set = true; } } }
-    static bool last_saver = true; if (last_saver != g_saver) { last_saver = g_saver; li_set = false; } }
-  // v59: lighter LVGL work when calm (screen on, untouched 10 s, nothing busy): redraw at most 30/s, touch read every 50 ms (16 / 30 ms otherwise)
-  { static int lvp = -1; int want = (ps_quiet_now && g_saver && !sb_off) ? 1 : 0;
-    if (want != lvp) { lvp = want; lv_disp_t *d = lv_disp_get_default(); if (d && d->refr_timer) lv_timer_set_period(d->refr_timer, want ? 33 : LV_DISP_DEF_REFR_PERIOD);
-      for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) if (i->driver && i->driver->read_timer) lv_timer_set_period(i->driver->read_timer, want ? 50 : LV_INDEV_DEF_READ_PERIOD); } }
+  // v59: radio: TX power capped at 15 dBm with Power saver (19.5 dBm without). v60: the listen interval (6 beacons, max modem sleep) is applied by
+  // wifi_net.h wn_try() right before each connect (v59 set it here, but WiFi.begin() rebuilds the config with listen_interval 0, so it never applied)
+  { static int txs = -1; bool r = psx(PSX_RADIO); wn_listen = r ? 6 : 0;
+    if (WiFi.status() == WL_CONNECTED) { int want = r ? 1 : 0; if (want != txs) { WiFi.setTxPower(r ? WIFI_POWER_15dBm : WIFI_POWER_19_5dBm); txs = want; Serial.printf("[power] Wi-Fi TX %s\n", r ? "15 dBm" : "19.5 dBm"); } }
+    else txs = -1; }
   ps_log();
+}
+// v59/v60: lighter LVGL work when calm (screen on, untouched 10 s, nothing busy): touch read every 50 ms (30 otherwise); redraw every 33 ms while an
+// animation runs, else every 250 ms (a static face: the clock's once-a-second change still shows within 250 ms). Called every loop(): the first touch
+// restores the normal 16 ms at once (and forces a redraw), not at the next 250 ms ps_tick.
+static void ps_lv_periods() {
+  static uint32_t cur_r = 0, cur_i = 0;
+  bool calm = ps_quiet_now && psx(PSX_CALM) && !sb_off && !plab_on && lv_disp_get_inactive_time(NULL) >= 10000;
+  uint32_t r = calm_refr_ms(calm, true, lv_anim_count_running() > 0), in = calm ? 50 : LV_INDEV_DEF_READ_PERIOD;
+  if (r == 16) r = LV_DISP_DEF_REFR_PERIOD;
+  if (r == cur_r && in == cur_i) return;
+  bool faster = r < cur_r; cur_r = r; cur_i = in;
+  lv_disp_t *d = lv_disp_get_default(); if (d && d->refr_timer) { lv_timer_set_period(d->refr_timer, r); if (faster) lv_timer_ready(d->refr_timer); }
+  for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) if (i->driver && i->driver->read_timer) lv_timer_set_period(i->driver->read_timer, in);
 }
 // v59: manual light sleep while the screen is off and nothing runs (before the idle power-off / deep sleep). Wake: BOOT (GPIO0 low), a tap (touch INT
 // GPIO4 low, only while tap-wake is allowed) or a 2 s timer; loop() then runs normally (button debounce, deep-sleep timer, pending work) and sleeps again.
 // Conditions: Power saver on, battery (not USB/charger), screen off, everything idle (pw_idle_ok: no music/recording/playback/update/upload/sharing/portal),
 // Wi-Fi radio already off (15 s grace), no BOOT press in progress. millis() and the clock keep counting through light sleep (esp_timer is corrected).
-static uint32_t ps_ls_hold = 0, ps_ls_n = 0, ps_ls_ms = 0;
+static uint32_t ps_ls_hold = 0, ps_ls_n = 0, ps_ls_ms = 0, ps_ws_trip_t = 0;
 static bool ps_light_sleep() {
   uint32_t now = millis();
-  if (!g_saver || !sb_off || plab_on || !ps_low || ps_screen_hold_usb() || !g_bat.ok || !g_bat.present) return false;
-  if (WiFi.getMode() != WIFI_OFF || wn_wm_on() || !pw_idle_ok() || rec_cpu_pin) return false;
-  if ((int32_t)(now - ps_ls_hold) < 0 || sb_raw || sb_level || sb_pend || sb_reoff_at || digitalRead(0) == LOW) return false;
-  bool tap = sb_tapwake && digitalRead(CST816_INT_PIN) == HIGH;
+  LsIn in = { g_saver, (g_psx & PSX_LSLEEP) != 0, sb_off, plab_on, ps_low, ps_screen_hold_usb(), g_bat.ok && g_bat.present, WiFi.getMode() == WIFI_OFF, wn_wm_on(),
+              pw_idle_ok(), rec_cpu_pin != 0, music_scanning(), sb_raw || sb_level || sb_pend || sb_reoff_at || digitalRead(0) == LOW,
+              (int32_t)(now - ps_ls_hold) < 0, ws_backoff(ps_ws, now) };
+  if (ls_why_not(in) != LS_OK) return false;
+  bool tap = sb_tapwake && digitalRead(CST816_INT_PIN) == HIGH;   // a stuck-low INT is not armed (it would wake at once, forever)
+  gpio_num_t ti = (gpio_num_t)CST816_INT_PIN;
   esp_sleep_enable_timer_wakeup(2000000ULL);
   gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
-  if (tap) gpio_wakeup_enable((gpio_num_t)CST816_INT_PIN, GPIO_INTR_LOW_LEVEL);
+  // v60 fix: the touch driver's FALLING ISR stays enabled; gpio_wakeup_enable switches the pin to a LOW-LEVEL interrupt, so a finger still down after
+  // the wake re-fired the ISR non-stop until the type was restored (CPU stuck in the ISR -> interrupt watchdog reset). Mask it while armed for wake.
+  if (tap) { gpio_intr_disable(ti); gpio_wakeup_enable(ti, GPIO_INTR_LOW_LEVEL); }
   esp_sleep_enable_gpio_wakeup();
   gpio_hold_en((gpio_num_t)LCD_Backlight_PIN); gpio_hold_en(GPIO_NUM_9);   // backlight and amp stay off
   Serial.flush();
@@ -194,10 +214,17 @@ static bool ps_light_sleep() {
   gpio_hold_dis((gpio_num_t)LCD_Backlight_PIN); gpio_hold_dis(GPIO_NUM_9);
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
   gpio_wakeup_disable(GPIO_NUM_0);
-  if (tap) { gpio_wakeup_disable((gpio_num_t)CST816_INT_PIN); gpio_set_intr_type((gpio_num_t)CST816_INT_PIN, GPIO_INTR_NEGEDGE); }   // back to the touch driver's FALLING interrupt
-  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+  bool gpio = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
+  bool boot = digitalRead(0) == LOW, by_tap = gpio && tap && !boot;
+  if (tap) { gpio_wakeup_disable(ti); gpio_set_intr_type(ti, GPIO_INTR_NEGEDGE); gpio_intr_enable(ti); }   // back to the touch driver's FALLING interrupt
+  if (gpio) {
     ps_ls_hold = t1 + 600;   // stay awake: button debounce / double-press window / tap handling
-    if (tap && digitalRead(CST816_INT_PIN) == LOW) Touch_interrupts = 1;
+    if (by_tap) Touch_interrupts = 1;   // v60: the wake itself is the tap (the INT pulse may be over by now; v59 lost such taps)
+  }
+  if (boot) ws_reset(ps_ws);
+  if (ws_after_sleep(ps_ws, t1, t1 - t0, gpio, by_tap)) {
+    sb_tapwake = false; ps_ws_trip_t = t1 ? t1 : 1;
+    Serial.printf("[power] wake storm: >%d tap wakes in a minute, tap-wake off until BOOT\n", WS_MAX);
   }
   return true;
 }
