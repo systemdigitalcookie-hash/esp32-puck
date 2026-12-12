@@ -61,3 +61,9 @@
   ps_wps/txs reset on disconnect re-apply sleep/TX after reconnect. Known: light sleep turns the USB-JTAG pad off (IDF sleep_console), so a PC plugged in while the
   battery is full and the screen is off may not enumerate until the screen is turned on.
 - Port note (Li Li's puck-home): the CST816 DisAutoSleep=10 drain and the zeroed touch buffer apply there too if it uses the same Touch_CST816.cpp.
+
+## v62 BOOT button hardening (after "Button stop working" on v61; root cause not confirmed on hardware)
+- Light sleep arms BOOT twice: gpio_wakeup (RTC-IO level) + EXT0 (RTC domain). After every wake: rtc_gpio_deinit(0) + pinMode(0, INPUT_PULLUP) BEFORE reading GPIO0.
+- ls_wake_kind(): an EXT0/BOOT wake whose press is already over becomes a synthesized short press (sb_pend), so a quick BOOT tap always toggles the screen.
+- Light-sleep slices back to 2 s (v61 8 s) as a fallback poll. pw_busy() includes a BOOT press in progress (no screen-off-timer deep sleep mid-press).
+- ps_touch_set(TP_NORMAL) reads DisAutoSleep back and retries once (an auto-sleeping CST816 would lose polled taps). [pwr] log: ls wakes boot/tap/timer.

@@ -242,7 +242,7 @@ static void pw_before_sleep() {
   el_sleep();                           // v58: energy log: deep sleep starts now (mAh is measured at the next wake)
 }
 static bool pw_deep_extras() { extern bool ps_saver_on(); return ps_saver_on(); }   // v59: Power saver off = the v58 deep sleep
-static bool pw_busy() { return plab_on || ota_active || nu_active || wn_portal_client() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v30: nor while a phone is on the Puck-Setup hotspot (an unused hotspot no longer keeps the puck awake)
+static bool pw_busy() { return plab_on || ota_active || nu_active || wn_portal_client() || fs_active() || sb_raw || sb_level || sb_pend; }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v30: nor while a phone is on the Puck-Setup hotspot (an unused hotspot no longer keeps the puck awake)
 const char *rec_power_note() {   // v52: for the SD diagnostics (a card write can fail when the supply sags)
   static char b[40];
   if (!g_bat.ok || !g_bat.present) snprintf(b, sizeof b, "power: USB, no battery"); else snprintf(b, sizeof b, "power: %.2fV %+dmA %s", g_bat.mv / 1000.f, g_bat.ma, g_bat.charging ? "chg" : g_bat.usb ? "usb" : "batt");

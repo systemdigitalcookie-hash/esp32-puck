@@ -57,7 +57,7 @@ static inline bool poff_due(uint32_t off_ms, uint32_t now, uint32_t real_t, bool
 static inline uint32_t calm_refr_ms(bool calm, bool calm_on, bool anim_running) { return !calm || !calm_on ? 16 : anim_running ? 33 : 250; }
 // v61 (round 3): light-sleep slice length. v59/v60 woke every 2 s just to look at the timers; now sleep up to 8 s, but wake in time for the
 // screen-off deep-sleep deadline (g_slp_ms after the screen went off). Must stay below PS_DT_CAP so the accounting keeps the slept time.
-#define LS_SLICE_MAX 8000u
+#define LS_SLICE_MAX 2000u   // v62: back to 2 s (v61 had 8 s): a fallback poll of BOOT in case a wake source misses a press
 #define LS_SLICE_MIN 500u
 static inline uint32_t ls_slice_ms(uint32_t now, uint32_t off_t, uint32_t slp_ms) {
   uint32_t s = LS_SLICE_MAX;
@@ -78,4 +78,11 @@ static inline bool clock_resync_apply(long long rtc, long long sys) { long long 
 #define PW_LOW_BOOT_BROWNOUT_MV 3500
 static inline bool lowbat_boot(bool ok, bool present, bool charging, bool usb, int mv_oc, int low_mv, bool brownout) {
   return ok && present && !charging && !usb && mv_oc > 2500 && (mv_oc < low_mv || (brownout && mv_oc < PW_LOW_BOOT_BROWNOUT_MV));
+}
+// v62: how to treat a light-sleep wake. ext0 = BOOT (GPIO0, RTC EXT0 wake, the same RTC path as the proven deep-sleep wake),
+// gpio = the GPIO wake (BOOT or touch INT), tap_armed = the touch INT was armed, boot_low = GPIO0 reads low right now (after the pad went back to digital).
+// press = a BOOT press that was already released when we looked: hand it to the button state machine as a short press, so a quick tap of BOOT is never lost.
+struct LsWake { bool any, boot, tap, press; };
+static inline LsWake ls_wake_kind(bool gpio, bool ext0, bool tap_armed, bool boot_low) {
+  LsWake w; w.any = gpio || ext0; w.boot = ext0 || (gpio && boot_low); w.tap = gpio && tap_armed && !w.boot; w.press = w.boot && !boot_low; return w;
 }

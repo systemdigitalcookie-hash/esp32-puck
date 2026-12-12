@@ -37,10 +37,11 @@ int main(int argc, char **argv) {
   { float mah = 0; uint32_t last = 0, t = 1000; for (int k = 0; k < 1800; k++) { t += 2010; uint32_t d = ps_dt(last, t); last = t; mah += 2.0f * d / 3600000.0f; }
     EXPECT(mah > 1.95f && mah < 2.05f, "1 h of 2 s slices at 2 mA adds up to ~2 mAh"); }
   // v61 round 3: light-sleep slice, touch power mode, clock resync, flat-battery boot
-  { EXPECT(ls_slice_ms(1000, 1000, 0) == LS_SLICE_MAX, "Auto off: 8 s slices");
-    EXPECT(LS_SLICE_MAX + 200 < PS_DT_CAP, "an 8 s slice + wake stays inside the accounting cap");
-    EXPECT(ls_slice_ms(1000 + 15000, 1000, 30000) == LS_SLICE_MAX, "15 s after screen off, 30 s auto sleep: full 8 s");
-    EXPECT(ls_slice_ms(1000 + 26000, 1000, 30000) == 4100, "4 s before the deep-sleep deadline: wake just after it");
+  { EXPECT(ls_slice_ms(1000, 1000, 0) == LS_SLICE_MAX, "Auto off: full 2 s slices");
+    EXPECT(LS_SLICE_MAX + 200 < PS_DT_CAP, "a slice + wake stays inside the accounting cap");
+    EXPECT(ls_slice_ms(1000 + 15000, 1000, 30000) == LS_SLICE_MAX, "15 s after screen off, 30 s auto sleep: full slice");
+    EXPECT(ls_slice_ms(1000 + 28500, 1000, 30000) == 1600, "1.5 s before the deep-sleep deadline: wake just after it");
+    EXPECT(LS_SLICE_MAX <= 2000, "v62: slices never longer than 2 s (BOOT fallback poll)");
     EXPECT(ls_slice_ms(1000 + 30000, 1000, 30000) == LS_SLICE_MIN, "deadline passed (busy then idle): short slice");
     EXPECT(ls_slice_ms(0x10u, 0xFFFFF000u, 30000) == LS_SLICE_MAX, "slice across the millis() wrap");
     EXPECT(ls_slice_ms(0xFFFFFFF0u + 29000, 0xFFFFFFF0u, 30000) == 1100, "deadline across the millis() wrap"); }
@@ -57,6 +58,14 @@ int main(int argc, char **argv) {
     EXPECT(!lowbat_boot(true, true, true, false, 3300, 3350, true) && !lowbat_boot(true, true, false, true, 3300, 3350, false), "charging / USB: always boot");
     EXPECT(!lowbat_boot(false, true, false, false, 3000, 3350, true) && !lowbat_boot(true, false, false, false, 3000, 3350, false), "no gauge / no battery: boot");
     EXPECT(!lowbat_boot(true, true, false, false, 0, 3350, false), "a bogus 0 V reading never blocks boot"); }
+  // v62: BOOT wakes are never lost
+  { LsWake w = ls_wake_kind(false, true, false, true); EXPECT(w.any && w.boot && !w.tap && !w.press, "EXT0 wake, BOOT still down: the state machine sees the press itself");
+    w = ls_wake_kind(false, true, true, false); EXPECT(w.boot && !w.tap && w.press, "EXT0 wake, BOOT already released: synthesized short press, not a tap");
+    w = ls_wake_kind(true, false, true, true); EXPECT(w.boot && !w.tap && !w.press, "GPIO wake with BOOT down: BOOT, not a tap");
+    w = ls_wake_kind(true, false, true, false); EXPECT(!w.boot && w.tap && !w.press, "GPIO wake, BOOT up, touch armed: a tap");
+    w = ls_wake_kind(true, false, false, false); EXPECT(!w.boot && !w.tap && w.any, "GPIO wake, nothing armed: neither (no phantom press)");
+    w = ls_wake_kind(false, false, true, false); EXPECT(!w.any && !w.boot && !w.tap && !w.press, "timer wake: nothing");
+    w = ls_wake_kind(false, false, false, true); EXPECT(!w.boot && !w.press, "timer wake with BOOT held: left to the state machine (it polls the pin)"); }
   // 4. idle power-off timing
   { uint32_t H = 3600000; EXPECT(!poff_due(H, H - 1, 0, true, false, false, false, false, false, false), "59:59 idle: not yet");
     EXPECT(poff_due(H, H, 0, true, false, false, false, false, false, false), "1 h idle: power off");

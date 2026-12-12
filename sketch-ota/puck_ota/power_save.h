@@ -27,9 +27,17 @@ static WsGuard ps_ws = {};            // v60 wake-storm guard (power_logic.h)
 static int ps_wps = -1;             // Wi-Fi power-save mode we set: 1 normal modem sleep, 2 max
 // v61: CST816 power mode (power_logic.h TP_*). TP_NORMAL = what Touch_Init() set (auto sleep off).
 static int ps_tp = TP_NORMAL;
+static uint32_t ps_wk_boot = 0, ps_wk_tap = 0, ps_wk_tmr = 0;   // v62: light-sleep wakes by BOOT / tap / timer (in the [pwr] log)
 static void ps_touch_set(int m) {
   if (m == ps_tp) return;
-  if (m == TP_NORMAL) CST816_AutoSleep(true);   // reset (wakes it from auto/deep sleep) + DisAutoSleep, exactly like Touch_Init
+  if (m == TP_NORMAL) {
+    CST816_AutoSleep(true);   // reset (wakes it from auto/deep sleep) + DisAutoSleep, exactly like Touch_Init
+    // v62: make sure the chip really took "auto sleep off" (else it naps and LVGL's polled reads fail -> taps lost): read back, retry once slower
+    uint8_t v = 0; bool ok = false;
+    Wire.beginTransmission(CST816_ADDR); Wire.write(CST816_REG_DisAutoSleep);
+    if (Wire.endTransmission(true) == 0 && Wire.requestFrom((uint8_t)CST816_ADDR, (uint8_t)1) == 1) { v = Wire.read(); ok = v != 0; }
+    if (!ok) { vTaskDelay(pdMS_TO_TICKS(100)); CST816_AutoSleep(true); Serial.printf("[power] touch chip did not confirm normal mode (0x%02x), retried\n", v); }
+  }
   else {
     if (ps_tp != TP_NORMAL) CST816_Touch_Reset();   // an auto-sleeping chip may not answer I2C: reset first
     uint8_t v = m == TP_AUTO ? 0 : 3;
@@ -115,11 +123,11 @@ static void ps_log() {
   static uint32_t t = 0; uint32_t now = millis();
   if (now - t < 30000) return; t = now;
   if (!g_bat.ok) { Serial.println("[pwr] gauge not responding"); return; }
-  Serial.printf("[pwr] t=%lus %.3fV (oc %.3fV) %+dmA avg %+dmA | gauge %d%% shown %d%% volt %d%% rem %d/%d mAh | used %.1f mAh in %lu min (%.0f mA avg) | cpu %u bl %d%s scr %s wifi %s ps%d | %s | blocks sleep: %s | idle %lus\n",
+  Serial.printf("[pwr] t=%lus %.3fV (oc %.3fV) %+dmA avg %+dmA | gauge %d%% shown %d%% volt %d%% rem %d/%d mAh | used %.1f mAh in %lu min (%.0f mA avg) | cpu %u bl %d%s scr %s wifi %s ps%d | %s | blocks sleep: %s | idle %lus | ls wakes boot/tap/timer %lu/%lu/%lu\n",
     (unsigned long)(now / 1000), g_bat.mv / 1000.f, g_bat.mv_oc / 1000.f, g_bat.ma, g_bat.avg_ma, g_bat.gauge_pct, g_bat.pct, g_bat.volt_pct, g_bat.rem_mah, g_bat.full_mah,
     g_bat_used_mah, (unsigned long)(g_bat_dis_ms / 60000), g_bat_dis_ms > 5000 ? g_bat_used_mah * 3600000.0f / g_bat_dis_ms : 0.0f,
     (unsigned)getCpuFrequencyMhz(), sb_off ? 0 : (ps_dimmed ? ps_dim_pos() : g_bright), ps_dimmed ? " (dim)" : "", sb_off ? "off" : "on",
-    WiFi.status() == WL_CONNECTED ? "up" : "down", (int)WiFi.getSleep(), g_bat.charging ? "charging" : (g_bat.usb ? "usb" : "battery"), ps_block_reason()[0] ? ps_block_reason() : "nothing", (unsigned long)((millis() - ps_real_t) / 1000));
+    WiFi.status() == WL_CONNECTED ? "up" : "down", (int)WiFi.getSleep(), g_bat.charging ? "charging" : (g_bat.usb ? "usb" : "battery"), ps_block_reason()[0] ? ps_block_reason() : "nothing", (unsigned long)((millis() - ps_real_t) / 1000), (unsigned long)ps_wk_boot, (unsigned long)ps_wk_tap, (unsigned long)ps_wk_tmr);
 }
 static void ps_codecs_idle_tick(bool audio_busy) {   // power the codecs down 3 s after the last audio
   static uint32_t idle_since = 0; static bool up = false;
@@ -219,6 +227,7 @@ static bool ps_light_sleep() {
   gpio_num_t ti = (gpio_num_t)CST816_INT_PIN;
   esp_sleep_enable_timer_wakeup((uint64_t)ls_slice_ms(now, sb_off_t, g_slp_ms) * 1000ULL);   // v61: up to 8 s (was 2 s)
   gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);   // v62: BOOT also via EXT0 (RTC domain, like the deep-sleep EXT1 wake that is proven on the puck)
   // v60 fix: the touch driver's FALLING ISR stays enabled; gpio_wakeup_enable switches the pin to a LOW-LEVEL interrupt, so a finger still down after
   // the wake re-fired the ISR non-stop until the type was restored (CPU stuck in the ISR -> interrupt watchdog reset). Mask it while armed for wake.
   if (tap) { gpio_intr_disable(ti); gpio_wakeup_enable(ti, GPIO_INTR_LOW_LEVEL); }
@@ -229,10 +238,14 @@ static bool ps_light_sleep() {
   esp_light_sleep_start();
   uint32_t t1 = millis(); ps_ls_n++; ps_ls_ms += t1 - t0;
   gpio_hold_dis((gpio_num_t)LCD_Backlight_PIN); gpio_hold_dis(GPIO_NUM_9);
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
   gpio_wakeup_disable(GPIO_NUM_0);
-  bool gpio = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
-  bool boot = digitalRead(0) == LOW, by_tap = gpio && tap && !boot;
+  rtc_gpio_deinit(GPIO_NUM_0); pinMode(0, INPUT_PULLUP);   // v62: EXT0 switched the pad to the RTC mux: back to a plain digital input before reading it
+  esp_sleep_wakeup_cause_t wc = esp_sleep_get_wakeup_cause();
+  LsWake wk = ls_wake_kind(wc == ESP_SLEEP_WAKEUP_GPIO, wc == ESP_SLEEP_WAKEUP_EXT0, tap, digitalRead(0) == LOW);
+  bool gpio = wk.any, boot = wk.boot, by_tap = wk.tap;
+  if (boot) ps_wk_boot++; else if (by_tap) ps_wk_tap++; else ps_wk_tmr++;
+  if (wk.press && !sb_raw && !sb_level) { sb_armed = true; sb_pend = true; sb_rel_t = millis(); Serial.println("[button] BOOT press seen by the wake (already released)"); }
   if (tap) { gpio_wakeup_disable(ti); gpio_set_intr_type(ti, GPIO_INTR_NEGEDGE); gpio_intr_enable(ti); }   // back to the touch driver's FALLING interrupt
   if (gpio) {
     ps_ls_hold = t1 + 600;   // stay awake: button debounce / double-press window / tap handling
