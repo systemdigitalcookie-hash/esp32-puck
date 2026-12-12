@@ -49,3 +49,15 @@
 - Listen interval is applied in wifi_net.h wn_try() (begin(..., connect=false) + set_config + esp_wifi_connect) because WiFi.begin() resets it.
 - Music library scan blocks light sleep. Wake storm (>12 tap wakes/min) turns tap-wake off until real use; 8 early wakes in a row -> 30 s no light sleep.
 - Port note (Li Li's puck-home): power.h unchanged in v60.
+
+## v61 power review (third pass)
+- Touch chip power (behind the "Light sleep" Saver switch): Touch_Init writes DisAutoSleep=10 (auto sleep OFF, chip scans at full rate). Screen off + tap-wake ->
+  CST816 auto sleep (DisAutoSleep 0); screen off without tap-wake -> CST816 deep sleep (0xA5=3). sb_screen(true) and pw_before_sleep call ps_touch_on() (reset +
+  DisAutoSleep 10) before anything reads touch again. Touch reads that fail/short-read are "no touch" (zeroed buffer).
+- Light-sleep slices up to 8 s (ls_slice_ms, wakes in time for the g_slp_ms deep-sleep deadline; keep LS_SLICE_MAX + wake < PS_DT_CAP).
+- RTC slow clock is the internal RC: after >= 60 s of light sleep the system time is re-read from the PCF85063 when the screen is on (ps_clock_resync).
+- Flat battery at boot (or a brownout reset below 3.5 V) on battery -> "Battery low - charge me" and deep sleep right after el_boot (lowbat_boot), no Wi-Fi start.
+- Checked and fine: sntp_get_sync_status resets COMPLETED after one read (RTC written once per sync); HWCDC flush returns at once with no host; no ISR on GPIO0;
+  ps_wps/txs reset on disconnect re-apply sleep/TX after reconnect. Known: light sleep turns the USB-JTAG pad off (IDF sleep_console), so a PC plugged in while the
+  battery is full and the screen is off may not enumerate until the screen is turned on.
+- Port note (Li Li's puck-home): the CST816 DisAutoSleep=10 drain and the zeroed touch buffer apply there too if it uses the same Touch_CST816.cpp.

@@ -55,3 +55,27 @@ static inline bool poff_due(uint32_t off_ms, uint32_t now, uint32_t real_t, bool
 }
 // v60 calm static faces: LVGL refresh period while calm (screen on, untouched 10 s, nothing busy)
 static inline uint32_t calm_refr_ms(bool calm, bool calm_on, bool anim_running) { return !calm || !calm_on ? 16 : anim_running ? 33 : 250; }
+// v61 (round 3): light-sleep slice length. v59/v60 woke every 2 s just to look at the timers; now sleep up to 8 s, but wake in time for the
+// screen-off deep-sleep deadline (g_slp_ms after the screen went off). Must stay below PS_DT_CAP so the accounting keeps the slept time.
+#define LS_SLICE_MAX 8000u
+#define LS_SLICE_MIN 500u
+static inline uint32_t ls_slice_ms(uint32_t now, uint32_t off_t, uint32_t slp_ms) {
+  uint32_t s = LS_SLICE_MAX;
+  if (slp_ms) { uint32_t el = now - off_t; uint32_t left = el >= slp_ms ? 0 : slp_ms - el; if (left + 100 < s) s = left + 100; }
+  return s < LS_SLICE_MIN ? LS_SLICE_MIN : s;
+}
+// v61: CST816 touch controller power while the screen is off. Touch_Init() writes DisAutoSleep=10, i.e. auto sleep OFF: the chip scanned at full
+// rate (~mA) all the time, also with the screen off. Screen off + tap-wake allowed -> auto sleep on (a touch still wakes it and pulses INT);
+// screen off + tap-wake off (BOOT turned it off, ghost/storm guard) -> chip deep sleep (only a reset wakes it). Screen on -> reset + the old mode.
+enum { TP_NORMAL = 0, TP_AUTO = 1, TP_DEEP = 2 };
+static inline int touch_mode_for(bool scr_off, bool lsleep_on, bool plab, bool tapwake) { if (!scr_off || !lsleep_on || plab) return TP_NORMAL; return tapwake ? TP_AUTO : TP_DEEP; }
+// v61: the ESP32-S3 RTC slow clock is the internal RC (no 32 kHz crystal): light sleep makes the system clock drift. After >= 60 s of light
+// sleep, re-read the PCF85063 clock chip when the screen comes on and correct the system time when they differ by 2 s or more.
+static inline bool clock_resync_due(uint32_t ls_ms, uint32_t synced_ms) { return ls_ms - synced_ms >= 60000u; }
+static inline bool clock_resync_apply(long long rtc, long long sys) { long long d = rtc - sys; return d >= 2 || d <= -2; }
+// v61: boot with a flat battery (BOOT wake, or a brownout reset under the Wi-Fi start-up current): go straight back to deep sleep instead of the
+// full start-up (Wi-Fi connect, 15 s of polls) that could brown out again and again.
+#define PW_LOW_BOOT_BROWNOUT_MV 3500
+static inline bool lowbat_boot(bool ok, bool present, bool charging, bool usb, int mv_oc, int low_mv, bool brownout) {
+  return ok && present && !charging && !usb && mv_oc > 2500 && (mv_oc < low_mv || (brownout && mv_oc < PW_LOW_BOOT_BROWNOUT_MV));
+}

@@ -27,6 +27,7 @@ static uint32_t sb_raw_t = 0, sb_down_t = 0;
 static void btn_home();
 static void btn_before_off();
 static void btn_double();                   // v48
+static void ps_touch_on();                  // v61 power_save.h: wake the touch chip from its screen-off low-power mode
 static bool sb_pend = false;                // v48: a short press is waiting for the double-press window
 static bool sb_second = false;              // v48: the current press started inside the window (it is the 2nd press)
 static uint32_t sb_rel_t = 0;               // v48: millis() of the first release
@@ -42,6 +43,7 @@ static void sb_screen(bool on) {
     Serial.println("[button] screen off");
   } else {
     LCD_Power(true);
+    ps_touch_on();
     sb_off = false; sb_tapwake = false; sb_tw_t = 0; lv_disp_trig_activity(NULL);
     lv_obj_invalidate(lv_scr_act());        // repaint everything before the light comes back
     lv_refr_now(NULL);

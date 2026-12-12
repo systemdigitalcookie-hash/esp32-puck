@@ -14,7 +14,7 @@ bool I2C_Read_Touch(uint16_t Driver_addr, uint8_t Reg_addr, uint8_t *Reg_data, u
     printf("The I2C transmission fails. - I2C Read\r\n");
     return true;
   }
-  Wire.requestFrom(Driver_addr, Length);
+  if (Wire.requestFrom(Driver_addr, Length) != Length) return false;   // v61: short read (chip waking from sleep) -> no data, not 0xFF bytes
   for (int i = 0; i < Length; i++) {
     *Reg_data++ = Wire.read();
   }
@@ -84,7 +84,7 @@ void CST816_AutoSleep(bool Sleep_State) {
 // reads sensor and touches
 // updates Touch Points
 uint8_t Touch_Read_Data(void) {
-  uint8_t buf[6];
+  uint8_t buf[6] = {0, 0, 0, 0, 0, 0};   // v61: a failed read (chip asleep) is "no touch", not stack garbage
   uint8_t touchpad_cnt = 0;
   I2C_Read_Touch(CST816_ADDR, CST816_REG_GestureID, buf, 6);
   /* touched gesture */

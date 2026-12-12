@@ -238,6 +238,7 @@ static void pw_before_sleep() {
   if (gh_cur >= 0) gh_teardown();
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
   music_pause();                        // v25: saves the track + position
+  ps_touch_on();                        // v61: power.h sends the touch chip its deep-sleep command; an auto-sleeping chip would not hear it
   el_sleep();                           // v58: energy log: deep sleep starts now (mAh is measured at the next wake)
 }
 static bool pw_deep_extras() { extern bool ps_saver_on(); return ps_saver_on(); }   // v59: Power saver off = the v58 deep sleep
@@ -379,6 +380,8 @@ void setup() {
   pw_load();
   bat_gauge_init(); bat_poll(); delay(30); bat_poll();   // v19: set the gauge to 500 mAh once if needed, first readings
   el_boot();   // v58: energy log (adds the deep sleep that just ended)
+  { bool bo = esp_reset_reason() == ESP_RST_BROWNOUT;   // v61: flat battery at boot -> straight back to deep sleep (no Wi-Fi start, no brownout loop)
+    if (lowbat_boot(g_bat.ok, g_bat.present, g_bat.charging, g_bat.usb, g_bat.mv_oc, PW_LOW_MV, bo)) pw_sleep_now(bo ? "brownout, battery low" : "battery low at boot", true, "Battery low - charge me"); }
   xTaskCreate(net_task, "net", 16384, NULL, 1, NULL);
 }
 

@@ -25,6 +25,21 @@ static bool ps_wifi_parked = false;  // v57: Wi-Fi radio switched off after the 
 static bool ps_quiet_now = false;   // v55: screen on but untouched and nothing busy -> 80 MHz, max Wi-Fi sleep, slower loop
 static WsGuard ps_ws = {};            // v60 wake-storm guard (power_logic.h)
 static int ps_wps = -1;             // Wi-Fi power-save mode we set: 1 normal modem sleep, 2 max
+// v61: CST816 power mode (power_logic.h TP_*). TP_NORMAL = what Touch_Init() set (auto sleep off).
+static int ps_tp = TP_NORMAL;
+static void ps_touch_set(int m) {
+  if (m == ps_tp) return;
+  if (m == TP_NORMAL) CST816_AutoSleep(true);   // reset (wakes it from auto/deep sleep) + DisAutoSleep, exactly like Touch_Init
+  else {
+    if (ps_tp != TP_NORMAL) CST816_Touch_Reset();   // an auto-sleeping chip may not answer I2C: reset first
+    uint8_t v = m == TP_AUTO ? 0 : 3;
+    Wire.beginTransmission(CST816_ADDR); Wire.write(m == TP_AUTO ? CST816_REG_DisAutoSleep : 0xA5); Wire.write(v); Wire.endTransmission(true);
+  }
+  Serial.printf("[power] touch chip %s\n", m == TP_NORMAL ? "normal" : m == TP_AUTO ? "auto sleep (tap wakes)" : "deep sleep");
+  ps_tp = m;
+}
+static void ps_touch_on() { ps_touch_set(TP_NORMAL); }   // screen_btn.h sb_screen(true), before LVGL reads touch again; pw_before_sleep
+static void ps_clock_resync();
 static void ps_load() { Preferences p; if (p.begin("puck", true)) { g_scr_ms = (uint32_t)p.getInt("scr", 60000); g_saver = p.getInt("saver", 1) != 0; g_off_ms = (uint32_t)p.getInt("poff", 3600000); g_psx = p.getInt("psx", PSX_ALL) & PSX_ALL; p.end(); } wn_listen = psx(PSX_RADIO) ? 6 : 0; }
 static void ps_cycle_screen() {     // 30 s -> 1 min -> 2 min -> 5 min -> never
   g_scr_ms = g_scr_ms == 30000 ? 60000 : g_scr_ms == 60000 ? 120000 : g_scr_ms == 120000 ? 300000 : g_scr_ms == 300000 ? 0 : 30000;
@@ -120,6 +135,7 @@ static void ps_tick() {
     if (!(sb_tw_t && (int32_t)(act - sb_tw_t) < 700) && (int32_t)(act - ps_real_t) > 0) { ps_real_t = act; if (sb_tw_t) sb_ghost = 0; if (ps_ws.tripped) { ws_reset(ps_ws); Serial.println("[power] real use: tap-wake guard reset"); } }
     ps_stats_tick(now); el_tick(now); }
   if (plab_on) return;   // v58: the power lab sets screen / CPU / Wi-Fi itself
+  if (!sb_off) ps_clock_resync();   // v61
   if (!sb_off && sb_tw_t && (int32_t)(ps_real_t - sb_tw_t) < 0 && now - sb_tw_t > 15000 && !ps_screen_hold()) {   // woken by a tap, nobody touched it again: back to sleep after 15 s, not the full timeout
     sb_ghost++; sb_tw_t = 0; ps_dimmed = false; Serial.printf("[power] tap-wake with no follow-up (%d), screen off\n", (int)sb_ghost);
     sb_screen(false); sb_tapwake = sb_ghost < 3 && !ps_ws.tripped;   // three in a row: stop tap-wake until BOOT is pressed, so deep sleep can proceed
@@ -153,6 +169,7 @@ static void ps_tick() {
     ps_wifi_parked = false; WiFi.mode(WIFI_STA); wn_kick = true; Serial.println("[power] screen on: Wi-Fi radio back");
   }
   wn_hold = idle_all;
+  ps_touch_set(touch_mode_for(sb_off, psx(PSX_LSLEEP), plab_on, sb_tapwake));   // v61: touch chip low power while the screen is off
   ps_codecs_idle_tick(rec.state != REC_IDLE || rec_playing || talk_playing || music_active());
   int cpu = ps_cpu_for(idle_all, quiet);
   if (rec_cpu_pin == 0 && (int)getCpuFrequencyMhz() != cpu) {   // v47: not while the SD card is mounting
@@ -200,7 +217,7 @@ static bool ps_light_sleep() {
   if (ls_why_not(in) != LS_OK) return false;
   bool tap = sb_tapwake && digitalRead(CST816_INT_PIN) == HIGH;   // a stuck-low INT is not armed (it would wake at once, forever)
   gpio_num_t ti = (gpio_num_t)CST816_INT_PIN;
-  esp_sleep_enable_timer_wakeup(2000000ULL);
+  esp_sleep_enable_timer_wakeup((uint64_t)ls_slice_ms(now, sb_off_t, g_slp_ms) * 1000ULL);   // v61: up to 8 s (was 2 s)
   gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
   // v60 fix: the touch driver's FALLING ISR stays enabled; gpio_wakeup_enable switches the pin to a LOW-LEVEL interrupt, so a finger still down after
   // the wake re-fired the ISR non-stop until the type was restored (CPU stuck in the ISR -> interrupt watchdog reset). Mask it while armed for wake.
@@ -227,4 +244,15 @@ static bool ps_light_sleep() {
     Serial.printf("[power] wake storm: >%d tap wakes in a minute, tap-wake off until BOOT\n", WS_MAX);
   }
   return true;
+}
+// v61: system clock drift after light sleep (RC slow clock) -> re-read the PCF85063 (accurate crystal) once the screen is on again
+static uint32_t ps_ls_sync = 0;
+static void ps_clock_resync() {
+  if (!clock_resync_due(ps_ls_ms, ps_ls_sync)) return;
+  ps_ls_sync = ps_ls_ms;
+  time_t e; if (!rtc_read_epoch(&e)) return;
+  time_t s = time(nullptr);
+  if (!clock_resync_apply((long long)e, (long long)s)) return;
+  struct timeval tvv = { e, 0 }; settimeofday(&tvv, NULL);
+  Serial.printf("[power] clock corrected by %+lld s from the clock chip after light sleep\n", (long long)(e - s));
 }
