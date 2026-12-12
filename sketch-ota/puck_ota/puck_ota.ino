@@ -214,6 +214,8 @@ static void time_tick() {
     lv_obj_set_style_text_color(lbl_bat, lv_color_hex(g_bat.present && !g_bat.charging && g_bat.pct <= 15 ? C_RED : C_GREY), 0); }
 }
 
+static volatile bool plab_on = false;   // v58 power lab running (power_lab.h)
+static void plab_build(lv_obj_t *parent); static void plab_refresh(); static void plab_closed(); static void el_line(char *o, size_t n); static void el_sleep(); static void el_tick(uint32_t now);
 static void ps_now_text(char *o, size_t n);   // power_save.h (v55)
 static void ps_hour_text(char *o, size_t n); static const char *ps_block_reason(); static void ps_cycle_poff(); static const char *ps_poff_text();   // v57
 static void ps_cycle_screen();   // power_save.h (included after the game hub)
@@ -224,6 +226,7 @@ static const char *ps_saver_text();
 #include "games_hub.h"
 #include "music_ui.h"   // v25
 #include "screen_btn.h"
+#include "power_lab.h"    // v58: power lab + energy log
 #include "power_save.h"   // v30: screen dim/off timeout, CPU 80 MHz + Wi-Fi max modem sleep while off and idle
 
 // v18 screen button (BOOT): long press = close whatever is open and go to the Clock page
@@ -233,8 +236,9 @@ static void pw_before_sleep() {
   if (gh_cur >= 0) gh_teardown();
   if (talk_playing) talk_play_stop();   // Settings speaker/mic test
   music_pause();                        // v25: saves the track + position
+  el_sleep();                           // v58: energy log: deep sleep starts now (mAh is measured at the next wake)
 }
-static bool pw_busy() { return ota_active || nu_active || wn_portal_client() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v30: nor while a phone is on the Puck-Setup hotspot (an unused hotspot no longer keeps the puck awake)
+static bool pw_busy() { return plab_on || ota_active || nu_active || wn_portal_client() || fs_active(); }   // v23: never auto-sleep during an update; v25: nor during a Notion upload; v30: nor while a phone is on the Puck-Setup hotspot (an unused hotspot no longer keeps the puck awake)
 const char *rec_power_note() {   // v52: for the SD diagnostics (a card write can fail when the supply sags)
   static char b[40];
   if (!g_bat.ok || !g_bat.present) snprintf(b, sizeof b, "power: USB, no battery"); else snprintf(b, sizeof b, "power: %.2fV %+dmA %s", g_bat.mv / 1000.f, g_bat.ma, g_bat.charging ? "chg" : g_bat.usb ? "usb" : "batt");
@@ -371,6 +375,7 @@ void setup() {
   sb_init();
   pw_load();
   bat_gauge_init(); bat_poll(); delay(30); bat_poll();   // v19: set the gauge to 500 mAh once if needed, first readings
+  el_boot();   // v58: energy log (adds the deep sleep that just ended)
   xTaskCreate(net_task, "net", 16384, NULL, 1, NULL);
 }
 
@@ -378,6 +383,8 @@ void loop() {
   static char shown_net[96];
   static int last_page = -1;
   static uint32_t last_ui = 0, last_slow = 0, last_tk = 0;
+  if (plab_on && digitalRead(0) == LOW) { plab_abort(); sb_armed = false; }   // v58: BOOT stops the power lab (the press is swallowed)
+  plab_tick();
   sb_poll();   // v18 screen button
   uint32_t now = millis();
   int sx = lv_obj_get_scroll_x(tv);

@@ -106,7 +106,8 @@ static void ps_tick() {
   bool dim_quiet = false;
   { uint32_t act = now - lv_disp_get_inactive_time(NULL);   // v57: last touch / button press; a tap-wake itself is not a real interaction (ghost touches on a desk must not keep the puck awake)
     if (!(sb_tw_t && (int32_t)(act - sb_tw_t) < 700) && (int32_t)(act - ps_real_t) > 0) { ps_real_t = act; if (sb_tw_t) sb_ghost = 0; }
-    ps_stats_tick(now); }
+    ps_stats_tick(now); el_tick(now); }
+  if (plab_on) return;   // v58: the power lab sets screen / CPU / Wi-Fi itself
   if (!sb_off && sb_tw_t && (int32_t)(ps_real_t - sb_tw_t) < 0 && now - sb_tw_t > 15000 && !ps_screen_hold()) {   // woken by a tap, nobody touched it again: back to sleep after 15 s, not the full timeout
     sb_ghost++; sb_tw_t = 0; ps_dimmed = false; Serial.printf("[power] tap-wake with no follow-up (%d), screen off\n", (int)sb_ghost);
     sb_screen(false); sb_tapwake = sb_ghost < 3;   // three in a row: stop tap-wake until BOOT is pressed, so deep sleep can proceed

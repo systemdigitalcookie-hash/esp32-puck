@@ -312,6 +312,7 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
   pinMode(9, OUTPUT); digitalWrite(9, LOW);            // speaker amp off
   SD_MMC.end();                                        // release the card (it cannot be powered off: no switch on the board); v57: whatever the recorder thinks, music may have mounted it
   if (i2c_ack(0x6B)) i2c_w(0x6B, 0x08, 0x00);   // v57: IMU (QMI8658) sensors off, in case anything left them running
+  Wire.end();                                          // v58: release SDA/SCL (2.2k pull-ups to 3V3): the pads go high-Z instead of being driven
   WiFi.disconnect(false); WiFi.mode(WIFI_OFF);         // v57: radio stopped cleanly before the deep sleep
   pinMode(EXAMPLE_LCD_PIN_NUM_RST, OUTPUT); digitalWrite(EXAMPLE_LCD_PIN_NUM_RST, HIGH);
   pinMode(ESP_PANEL_LCD_SPI_IO_CS, OUTPUT); digitalWrite(ESP_PANEL_LCD_SPI_IO_CS, HIGH);
