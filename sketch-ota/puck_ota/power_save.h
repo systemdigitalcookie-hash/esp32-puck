@@ -9,9 +9,13 @@
 //  - audio (recorder, playback, music), updates, uploads, file sharing and a phone on the setup hotspot count as busy (pw_idle_ok)
 // Needs: screen_btn.h (sb_off, sb_screen), power.h (g_bat, pw_idle_ok), settings_ui.h globals (g_bright, gh_cur), wifi_net.h.
 #pragma once
+#include "esp_sleep.h"
+#include "esp_wifi.h"
+#include "driver/gpio.h"
 static uint32_t g_scr_ms = 60000;   // screen auto-off; 0 = never
 static uint32_t g_off_ms = 3600000;   // v57: idle power-off (deep sleep, BOOT wakes) after this long without a real interaction; 0 = never; never on USB / charger
 static bool g_saver = true;         // v44 Power saver
+bool ps_saver_on() { return g_saver; }
 static bool ps_dimmed = false, ps_low = false;
 static uint32_t ps_real_t = 0;       // v57: millis() of the last REAL interaction (a tap that only woke the screen does not count)
 static bool ps_wifi_parked = false;  // v57: Wi-Fi radio switched off after the screen was off for a few minutes (no deep sleep yet)
@@ -135,8 +139,8 @@ static void ps_tick() {
     pw_request_sleep("idle power-off");   // pw_tick() shows "Sleeping" when the screen is on, stops music, saves state, powers everything down
   }
   // v57: screen off for 3 min and nothing running (deep sleep is later / off): switch the Wi-Fi radio off; it comes back (and reconnects) when the screen turns on
-  if (!ps_wifi_parked && idle_all && sb_off && now - sb_off_t > 180000 && WiFi.getMode() != WIFI_OFF) {
-    WiFi.disconnect(false); WiFi.mode(WIFI_OFF); ps_wifi_parked = true; ps_wps = -1; Serial.println("[power] screen off 3 min: Wi-Fi radio off");
+  if (!ps_wifi_parked && idle_all && sb_off && now - sb_off_t > (g_saver ? 15000u : 180000u) && WiFi.getMode() != WIFI_OFF) {   // v59: 15 s grace with Power saver (light sleep needs the radio off)
+    WiFi.disconnect(false); WiFi.mode(WIFI_OFF); ps_wifi_parked = true; ps_wps = -1; Serial.println("[power] screen off + idle: Wi-Fi radio off");
   } else if (ps_wifi_parked && !sb_off) {
     ps_wifi_parked = false; WiFi.mode(WIFI_STA); wn_kick = true; Serial.println("[power] screen on: Wi-Fi radio back");
   }
@@ -155,5 +159,45 @@ static void ps_tick() {
     int want = (quiet && g_saver) || idle_all || (g_saver && !nu_fast()) ? 2 : 1;   // v55: max modem sleep whenever nothing is transferring (was only when quiet); the Notion key page (phone browsing) keeps the faster mode
     if (want != ps_wps) { WiFi.setSleep(want == 2 ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM); ps_wps = want; }
   } else ps_wps = -1;
+  // v59: radio: TX power capped at 15 dBm with Power saver (19.5 dBm without); listen interval 6 beacons for max modem sleep (applies at the next association)
+  { static int txs = -1; static bool li_set = false;
+    if (WiFi.status() == WL_CONNECTED) { int want = g_saver ? 1 : 0; if (want != txs) { WiFi.setTxPower(g_saver ? WIFI_POWER_15dBm : WIFI_POWER_19_5dBm); txs = want; Serial.printf("[power] Wi-Fi TX %s\n", g_saver ? "15 dBm" : "19.5 dBm"); } }
+    else { txs = -1;
+      if (!li_set && (WiFi.getMode() & WIFI_MODE_STA)) { wifi_config_t c; if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) { uint16_t li = g_saver ? 6 : 0; if (c.sta.listen_interval != li) { c.sta.listen_interval = li; esp_wifi_set_config(WIFI_IF_STA, &c); } li_set = true; } } }
+    static bool last_saver = true; if (last_saver != g_saver) { last_saver = g_saver; li_set = false; } }
+  // v59: lighter LVGL work when calm (screen on, untouched 10 s, nothing busy): redraw at most 30/s, touch read every 50 ms (16 / 30 ms otherwise)
+  { static int lvp = -1; int want = (ps_quiet_now && g_saver && !sb_off) ? 1 : 0;
+    if (want != lvp) { lvp = want; lv_disp_t *d = lv_disp_get_default(); if (d && d->refr_timer) lv_timer_set_period(d->refr_timer, want ? 33 : LV_DISP_DEF_REFR_PERIOD);
+      for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) if (i->driver && i->driver->read_timer) lv_timer_set_period(i->driver->read_timer, want ? 50 : LV_INDEV_DEF_READ_PERIOD); } }
   ps_log();
+}
+// v59: manual light sleep while the screen is off and nothing runs (before the idle power-off / deep sleep). Wake: BOOT (GPIO0 low), a tap (touch INT
+// GPIO4 low, only while tap-wake is allowed) or a 2 s timer; loop() then runs normally (button debounce, deep-sleep timer, pending work) and sleeps again.
+// Conditions: Power saver on, battery (not USB/charger), screen off, everything idle (pw_idle_ok: no music/recording/playback/update/upload/sharing/portal),
+// Wi-Fi radio already off (15 s grace), no BOOT press in progress. millis() and the clock keep counting through light sleep (esp_timer is corrected).
+static uint32_t ps_ls_hold = 0, ps_ls_n = 0, ps_ls_ms = 0;
+static bool ps_light_sleep() {
+  uint32_t now = millis();
+  if (!g_saver || !sb_off || plab_on || !ps_low || ps_screen_hold_usb() || !g_bat.ok || !g_bat.present) return false;
+  if (WiFi.getMode() != WIFI_OFF || wn_wm_on() || !pw_idle_ok() || rec_cpu_pin) return false;
+  if ((int32_t)(now - ps_ls_hold) < 0 || sb_raw || sb_level || sb_pend || sb_reoff_at || digitalRead(0) == LOW) return false;
+  bool tap = sb_tapwake && digitalRead(CST816_INT_PIN) == HIGH;
+  esp_sleep_enable_timer_wakeup(2000000ULL);
+  gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
+  if (tap) gpio_wakeup_enable((gpio_num_t)CST816_INT_PIN, GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  gpio_hold_en((gpio_num_t)LCD_Backlight_PIN); gpio_hold_en(GPIO_NUM_9);   // backlight and amp stay off
+  Serial.flush();
+  uint32_t t0 = millis();
+  esp_light_sleep_start();
+  uint32_t t1 = millis(); ps_ls_n++; ps_ls_ms += t1 - t0;
+  gpio_hold_dis((gpio_num_t)LCD_Backlight_PIN); gpio_hold_dis(GPIO_NUM_9);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  gpio_wakeup_disable(GPIO_NUM_0);
+  if (tap) { gpio_wakeup_disable((gpio_num_t)CST816_INT_PIN); gpio_set_intr_type((gpio_num_t)CST816_INT_PIN, GPIO_INTR_NEGEDGE); }   // back to the touch driver's FALLING interrupt
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+    ps_ls_hold = t1 + 600;   // stay awake: button debounce / double-press window / tap handling
+    if (tap && digitalRead(CST816_INT_PIN) == LOW) Touch_interrupts = 1;
+  }
+  return true;
 }

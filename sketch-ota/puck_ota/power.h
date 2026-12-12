@@ -35,6 +35,7 @@
                                   // the open-circuit table below needs the unloaded voltage, so the estimate adds I*R back (else 150 mA reads ~15% too low)
 
 static void pw_before_sleep();    // sketch: close games / cancel voice, etc. (main task)
+static bool pw_deep_extras();     // sketch (v59): true = park pins + VDD_SPI off in deep sleep (the Power saver switch)
 static bool pw_busy();            // sketch: extra "do not auto-sleep now" conditions
 
 // ---------- raw gauge access ----------
@@ -247,6 +248,11 @@ static void pw_request_sleep(const char *why) { pw_req_why = why; pw_req = true;
 // ---------- boot: undo what the last deep sleep held ----------
 static const gpio_num_t PW_HOLD_LOW[]  = {(gpio_num_t)LCD_Backlight_PIN, (gpio_num_t)9};                          // backlight, speaker amp
 static const gpio_num_t PW_HOLD_HIGH[] = {(gpio_num_t)EXAMPLE_LCD_PIN_NUM_RST, (gpio_num_t)ESP_PANEL_LCD_SPI_IO_CS};   // LCD reset, LCD CS
+// v59: pins parked for deep sleep (rtc_gpio_isolate: input/output/pulls off + hold). Released again in pw_boot().
+//  4 touch INT (10k pull-up), 6 RTC INT, 7 free, 8 IMU INT, 12-17 SD (10k pull-ups each: isolated pads float up to 3V3, so no current through the resistors)
+static const gpio_num_t PW_ISO[] = {GPIO_NUM_4, GPIO_NUM_6, GPIO_NUM_7, GPIO_NUM_8, GPIO_NUM_12, GPIO_NUM_13, GPIO_NUM_14, GPIO_NUM_15, GPIO_NUM_16, GPIO_NUM_17};
+//  1 touch RST held high (low would reset the touch chip out of its deep sleep), 2 I2S MCLK held low (codec powered down: no floating clock input)
+static const gpio_num_t PW_HOLD2_HIGH[] = {GPIO_NUM_1}; static const gpio_num_t PW_HOLD2_LOW[] = {GPIO_NUM_2};
 static bool pw_woke = false;
 static void pw_boot() {   // FIRST thing in setup(): without this the held backlight pin ignores Backlight_Init()
   pw_woke = esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;
@@ -254,6 +260,9 @@ static void pw_boot() {   // FIRST thing in setup(): without this the held backl
   for (gpio_num_t g : PW_HOLD_LOW) gpio_hold_dis(g);
   for (gpio_num_t g : PW_HOLD_HIGH) gpio_hold_dis(g);
   if (pw_woke) rtc_gpio_deinit((gpio_num_t)PW_PIN_BOOT);
+  for (gpio_num_t g : PW_ISO) { gpio_hold_dis(g); if (pw_woke) rtc_gpio_deinit(g); }   // v59
+  for (gpio_num_t g : PW_HOLD2_HIGH) gpio_hold_dis(g);
+  for (gpio_num_t g : PW_HOLD2_LOW) gpio_hold_dis(g);
 }
 
 // ---------- peripherals down ----------
@@ -318,6 +327,13 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
   pinMode(ESP_PANEL_LCD_SPI_IO_CS, OUTPUT); digitalWrite(ESP_PANEL_LCD_SPI_IO_CS, HIGH);
   for (gpio_num_t g : PW_HOLD_LOW) gpio_hold_en(g);    // keep backlight / amp off and the panel idle through deep sleep
   for (gpio_num_t g : PW_HOLD_HIGH) gpio_hold_en(g);
+  if (pw_deep_extras()) {
+  for (gpio_num_t g : PW_HOLD2_HIGH) { pinMode(g, OUTPUT); digitalWrite(g, HIGH); gpio_hold_en(g); }   // v59
+  for (gpio_num_t g : PW_HOLD2_LOW) { pinMode(g, OUTPUT); digitalWrite(g, LOW); gpio_hold_en(g); }
+  { const int lo[] = {38, 47, 48}; for (int g : lo) { pinMode(g, OUTPUT); digitalWrite(g, LOW); } }   // I2S LRCK / DOUT / BCK low (held by the deep-sleep hold below)
+  for (gpio_num_t g : PW_ISO) rtc_gpio_isolate(g);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_OFF);   // v59: flash + PSRAM supply (VDD_SPI) off; ROM powers it again on wake (a reboot)
+  }
   gpio_deep_sleep_hold_en();
   // 4. wake on BOOT (GPIO0, pulled up on the board, low when pressed)
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);

@@ -34,6 +34,7 @@
 - Games hub (v51): vertical scrolling list (230x192 box at y 84, all corners inside the safe circle, 4 rows of 48 px visible, always-on thin scrollbar); title/subtitle
   are single-line LONG_DOT labels with fixed widths; keep hub subtitles <= 22 chars (`apps check` asserts no label overlap, single line, <= 22 chars, last row reachable).
   Building LVGL for the sim from scratch currently fails (stub Arduino.h is C++); copy an existing tests/sim/work/lv.a into a fresh clone.
+- v59 (all behind Settings > Battery "Saver"): light sleep while screen off + idle (power_save.h ps_light_sleep, Wi-Fi off after 15 s), Wi-Fi TX 15 dBm + listen interval 6, calm LVGL periods 33/50 ms, deep-sleep pin parking + VDD_SPI off (power.h, pw_deep_extras).
 - v58: power_lab.h = Power lab (Settings > Battery > Power lab, gauge Current() per state, BOOT aborts) + NVS energy log since unplug (deep-sleep mAh from RemainingCapacity at wake); layout = storage_ui geometry.
 - v57: idle power-off (power_save.h g_off_ms, Settings > Battery "Off 1 h" button), ghost tap-wake guard, Wi-Fi radio parked after 3 min screen-off, last-hour drain + "Blocks sleep:" line; music track without audio = error.
 - v55: idle power (power_save.h: calm state after 10 s untouched = 80 MHz + max Wi-Fi sleep, Settings > Battery "Now:" line, Wi-Fi retry backoff in wifi_net.h).
