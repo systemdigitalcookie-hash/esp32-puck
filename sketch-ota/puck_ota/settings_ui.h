@@ -32,6 +32,7 @@ static lv_obj_t *set_sum[SET_N];
 static lv_obj_t *sub = NULL;          // open sub-screen (NULL when closed)
 static int sub_kind = -1;
 static lv_obj_t *sub_val[10], *sub_lbl, *sub_slider, *sub_bar, *sub_hint;
+static bool ota_crash_pending = false;   // v64: About shows the last core-dump summary in the status line
 static lv_obj_t *ota_lbl = NULL;      // About: OTA status line (NULL when About is closed)
 static void sub_open(int kind);
 
@@ -417,13 +418,15 @@ static void sub_open(int kind) {
       psx_build(sub, ps_psx_get(), ps_master_on(), psx_cb);
       break;
     case SET_ABOUT:
-      kv_row(0, "Firmware"); kv_row(1, "Last restart"); kv_row(2, "Device"); kv_row(3, "Wi-Fi signal");   // v63: "Built" -> why the puck last (re)started
+      kv_row(0, "Firmware"); kv_row(1, "Last restart"); kv_row(2, g_cd_row[0] ? "Last crash" : "Device"); kv_row(3, "Wi-Fi signal");   // v64: crash PC + task when a core dump was seen   // v63: "Built" -> why the puck last (re)started
       snprintf(b, sizeof b, "v%d", FW_VERSION); lv_label_set_text(sub_val[0], b);
       lv_label_set_text(sub_val[1], g_rst_short);   // v63 (power.h rr_boot)
-      { String m = WiFi.macAddress(); m.replace(":", ""); lv_label_set_text(sub_val[2], m.c_str()); }
+      if (g_cd_row[0]) lv_label_set_text(sub_val[2], g_cd_row);
+      else { String m = WiFi.macAddress(); m.replace(":", ""); lv_label_set_text(sub_val[2], m.c_str()); }
       { lv_obj_t *t = ui_btn(sub, 150, 36, "Check update", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 212); lv_obj_add_event_cb(t, btn_cb, LV_EVENT_CLICKED, NULL); }
       ota_lbl = ui_label(sub, &lv_font_montserrat_12, C_GREY, 220, status_txt);   // wraps to 3 lines: progress %, or the real error + RSSI + free RAM
       lv_label_set_long_mode(ota_lbl, LV_LABEL_LONG_WRAP); lv_obj_align(ota_lbl, LV_ALIGN_TOP_MID, 0, 254);
+      ota_crash_pending = g_cd_full[0] != 0;
       { const esp_partition_t *rp = esp_ota_get_running_partition();   // v24: 6 MB slots; a puck still on the old 3 MB table (OTA'd) says so
         if (rp && rp->size < 0x500000 && !ota_active) { lv_label_set_text(ota_lbl, "Old layout: USB flash recommended"); lv_obj_set_style_text_color(ota_lbl, lv_color_hex(C_RED), 0); } }
       break;

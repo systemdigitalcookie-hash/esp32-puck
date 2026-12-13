@@ -123,11 +123,13 @@ static bool nu_fast();
 static void fs_service();   // files_share.h
 static bool fs_active();
 static bool fs_hot();
+static volatile bool pw_down = false, pw_net_parked = false;   // v64: power.h pw_sleep_now() asks net_task to park before Wi-Fi goes down
 static void net_task(void *) {
   // v11: saved networks (strongest known first) -> WiFiManager portal "Puck-Setup" only as the fallback
   bool online = wn_boot("Puck-Setup", status_txt, sizeof status_txt);
   if (online) { wn_time_once(); snprintf(status_txt, sizeof status_txt, "%s", WiFi.localIP().toString().c_str()); }
   for (;;) {
+    if (pw_down) { pw_net_parked = true; for (;;) vTaskDelay(pdMS_TO_TICKS(1000)); }   // v64: deep sleep coming, never touch Wi-Fi again
     if (wn_service()) snprintf(status_txt, sizeof status_txt, "%s", WiFi.localIP().toString().c_str());
     if (want_check) {
       want_check = false;
@@ -413,6 +415,7 @@ void loop() {
   if (now - last_ui >= 100) {
     last_ui = now;
     if (!ota_lbl) shown_net[0] = 0;
+    else if (ota_crash_pending) { ota_crash_pending = false; strcpy(shown_net, status_txt); lv_label_set_text(ota_lbl, g_cd_full); }   // v64: last crash details until the status changes
     else if (strcmp(shown_net, status_txt)) { strcpy(shown_net, status_txt); lv_label_set_text(ota_lbl, shown_net); }
     int page = (sx + 180) / 360; if (page < 0) page = 0; if (page > NPAGES - 1) page = NPAGES - 1;
     static int dots_page = -1;   // v15: restyle dots only when the page changes (was 5 invalidations every 100 ms)

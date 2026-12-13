@@ -27,13 +27,42 @@
 #include "soc/usb_serial_jtag_reg.h"
 #include "SD_MMC.h"
 #include "esp_system.h"
+#include "esp_core_dump.h"
 
 // ---------- v63: why did the puck (re)start? ----------
 // esp_reset_reason() + wake cause + the uptime before the reset (RTC memory survives crashes, watchdog and deep sleep). Shown as a toast after boot and in
 // Settings > About "Last restart"; the last problem reset (crash/watchdog/brownout) is kept in NVS.
 RTC_NOINIT_ATTR static uint32_t rr_magic, rr_up_s;
-static char g_rst_short[40] = "", g_rst_toast[64] = "", g_rst_bad[48] = "";
+static char g_rst_short[40] = "", g_rst_toast[80] = "", g_rst_bad[48] = "";
 static bool g_rst_is_bad = false, g_rst_show = false;
+// v64: deep-sleep breadcrumbs. pw_sleep_now() writes the step it is on to RTC memory; a crash/watchdog during the shutdown is then reported as
+// "Crash in sleep step N (name)" at the next boot. A clean deep sleep reaches step 13 and wakes with reason DEEPSLEEP.
+RTC_NOINIT_ATTR static uint32_t pw_stage_rtc;
+static const char *const PW_STAGE_NAME[] = {"", "stop apps", "stop rec", "message", "BOOT release", "screen off", "chips off", "SD card", "I2C off", "Wi-Fi off", "pins", "pin parking", "wake setup", "sleep start"};
+static const int PW_STAGES = sizeof PW_STAGE_NAME / sizeof PW_STAGE_NAME[0];
+static inline void pw_stage(int n) { pw_stage_rtc = 0x51A90000u | (uint32_t)n; }
+static int pw_stage_last() { return (pw_stage_rtc >> 16) == 0x51A9 && (int)(pw_stage_rtc & 0xFF) < PW_STAGES ? (int)(pw_stage_rtc & 0xFF) : 0; }
+// v64: crash summary from the core dump the panic handler writes to the "coredump" partition (CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH, ELF).
+// Read once, kept in NVS ("rst"/"cd"), then the flash copy is erased so the next crash is recorded fresh. g_cd_row: Settings > About; g_cd_full: About status line + serial.
+static char g_cd_row[24] = "", g_cd_full[200] = "";
+static void cd_boot() {
+  if (esp_core_dump_image_check() == ESP_OK) {
+    esp_core_dump_summary_t *s = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
+    if (s && esp_core_dump_get_summary(s) == ESP_OK) {
+      char sha[9]; memcpy(sha, s->app_elf_sha256, 8); sha[8] = 0;
+      int n = snprintf(g_cd_full, sizeof g_cd_full, "Crash: %.15s pc %08lx cause %lu addr %08lx fw %s bt", s->exc_task, (unsigned long)s->exc_pc,
+                       (unsigned long)s->ex_info.exc_cause, (unsigned long)s->ex_info.exc_vaddr, sha);
+      for (uint32_t i = 0; i < s->exc_bt_info.depth && i < 4 && n > 0 && n < (int)sizeof g_cd_full - 10; i++) n += snprintf(g_cd_full + n, sizeof g_cd_full - n, " %08lx", (unsigned long)s->exc_bt_info.bt[i]);
+      snprintf(g_cd_row, sizeof g_cd_row, "%08lX %.6s", (unsigned long)s->exc_pc, s->exc_task);
+      Preferences p; if (p.begin("rst", false)) { p.putString("cd", g_cd_full); p.putString("cdr", g_cd_row); p.end(); }
+    }
+    free(s);
+    esp_core_dump_image_erase();
+  } else {
+    Preferences p; if (p.begin("rst", true)) { String a = p.getString("cd", ""), b = p.getString("cdr", ""); snprintf(g_cd_full, sizeof g_cd_full, "%s", a.c_str()); snprintf(g_cd_row, sizeof g_cd_row, "%s", b.c_str()); p.end(); }
+  }
+  if (g_cd_full[0]) Serial.printf("[boot] last core dump: %s\n", g_cd_full);
+}
 static void rr_boot() {
   esp_reset_reason_t r = esp_reset_reason(); esp_sleep_wakeup_cause_t w = esp_sleep_get_wakeup_cause();
   uint32_t up = rr_magic == 0x5EB0071Fu ? rr_up_s : 0; rr_magic = 0x5EB0071Fu; rr_up_s = 0;
@@ -50,9 +79,12 @@ static void rr_boot() {
     case ESP_RST_EXT: t = "Reset pin"; break;
     default: t = "Restart (other)"; break;
   }
-  if (up) snprintf(g_rst_short, sizeof g_rst_short, "%s, %luh%02lum up", t, (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60));
+  int st = pw_stage_last(); pw_stage_rtc = 0;   // v64
+  if (bad && st) snprintf(g_rst_short, sizeof g_rst_short, "%s @sleep %d", t, st);
+  else if (up) snprintf(g_rst_short, sizeof g_rst_short, "%s, %luh%02lum up", t, (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60));
   else snprintf(g_rst_short, sizeof g_rst_short, "%s", t);
   if (r == ESP_RST_DEEPSLEEP) snprintf(g_rst_toast, sizeof g_rst_toast, "Woke: BOOT (deep sleep)");
+  else if (bad && st) snprintf(g_rst_toast, sizeof g_rst_toast, "Restarted: %s in sleep step %d (%s)", t, st, PW_STAGE_NAME[st]);
   else if (bad) snprintf(g_rst_toast, sizeof g_rst_toast, "Restarted: %s", t);
   else snprintf(g_rst_toast, sizeof g_rst_toast, "%s", t);
   g_rst_is_bad = bad; g_rst_show = show;
@@ -62,6 +94,7 @@ static void rr_boot() {
     String b = p.getString("bad", ""); snprintf(g_rst_bad, sizeof g_rst_bad, "%s", b.c_str()); p.end();
   }
   Serial.printf("[boot] reset reason %d, wake cause %d, up %lus before: %s | last problem: %s\n", (int)r, (int)w, (unsigned long)up, g_rst_short, g_rst_bad[0] ? g_rst_bad : "none");
+  cd_boot();   // v64
 }
 static void rr_tick() { static uint32_t t = 0; uint32_t now = millis(); if (now - t >= 5000) { t = now; rr_up_s = now / 1000; } }
 
@@ -331,11 +364,25 @@ static void pw_overlay(const char *l1, const char *l2) {
   lv_obj_invalidate(lv_scr_act()); lv_refr_now(NULL);
 }
 
-// Full shutdown of everything the code controls, then deep sleep. Never returns.
+// v64: background tasks are parked before the hardware under them goes away (Wi-Fi torn down under an HTTP/TLS call in net_task, the SD card
+// unmounted under the music library scan). net_task checks pw_down at the top of its loop and acknowledges with pw_net_parked.
+// (pw_down / pw_net_parked are declared in puck_ota.ino before net_task)
+static bool pw_wait_scan(uint32_t ms) { uint32_t t = millis(); while (music_scanning() && millis() - t < ms) delay(10); return !music_scanning(); }
+static bool pw_wait(volatile bool *flag, bool want, uint32_t ms) { uint32_t t = millis(); while (*flag != want && millis() - t < ms) delay(10); return *flag == want; }
+static void pw_out(gpio_num_t g, int v) {   // v64: plain IDF calls, no Arduino pinMode(): pinMode() asks the peripheral manager to detach whatever bus owned the pin (I2S) from this task
+  gpio_set_intr_type(g, GPIO_INTR_DISABLE); gpio_intr_disable(g);
+  gpio_reset_pin(g); gpio_set_direction(g, GPIO_MODE_OUTPUT); gpio_set_level(g, v);
+}
+
+// Full shutdown of everything the code controls, then deep sleep. Never returns. The ONE deep-sleep routine: the Settings Sleep button, BOOT held 3 s,
+// idle power-off and low battery all reach it from loop() (pw_tick) or setup(), never from an LVGL callback (they only set pw_req).
 static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Press BOOT to wake\nHold PWR = full power-off") {
   Serial.printf("[power] deep sleep (%s)\n", why);
+  pw_down = true;                                      // v64: net_task parks itself (acknowledged before Wi-Fi goes down)
+  pw_stage(1);
   pw_before_sleep();                                   // games / voice (sketch)
   // 1. a recording in progress is stopped and finalised first (WAV header + file closed), playback stopped
+  pw_stage(2);
   if (rec.state == REC_RECORDING || rec.state == REC_PAUSED) rec_stop();
   for (int i = 0; i < 600 && rec.state != REC_IDLE; i++) delay(10);   // up to 6 s
   if (rec.state != REC_IDLE) rec_force_idle("sleep");
@@ -343,9 +390,12 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
   if (talk_playing) talk_play_stop();
   for (int i = 0; i < 100 && (rec_playing || talk_playing); i++) delay(10);
   // 2. message while the light is still on, at least 1.2 s, and wait for BOOT to be let go (it is the wake pin)
+  pw_stage(3);
   if (screen_on) pw_overlay("Sleeping", msg2);
+  pw_stage(4);
   uint32_t t0 = millis();
-  gpio_set_intr_type((gpio_num_t)PW_PIN_BOOT, GPIO_INTR_DISABLE); gpio_intr_disable((gpio_num_t)PW_PIN_BOOT);   // v63: a LOW_LEVEL type left by a light-sleep wake + pinMode = ISR storm -> watchdog reset while BOOT is held
+  gpio_set_intr_type((gpio_num_t)PW_PIN_BOOT, GPIO_INTR_DISABLE); gpio_intr_disable((gpio_num_t)PW_PIN_BOOT);   // v63: a LOW_LEVEL type left by a light-sleep wake + pinMode = ISR storm
+  gpio_set_intr_type(GPIO_NUM_4, GPIO_INTR_DISABLE); gpio_intr_disable(GPIO_NUM_4);   // v64: touch INT too (its pad is isolated below: input off reads 0)
   pinMode(PW_PIN_BOOT, INPUT_PULLUP);
   uint32_t up = 0;
   for (;;) {
@@ -353,34 +403,45 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
     if (millis() - t0 >= (screen_on ? 1200u : 100u) && up && millis() - up >= 150) break;
     delay(10);
   }
+  bool net_ok = pw_wait(&pw_net_parked, true, 3000);   // normally parked long ago (during the 1.2 s message)
   // 3. peripherals down
+  pw_stage(5);
   Set_Backlight(0); ledcDetach(LCD_Backlight_PIN);
   pinMode(LCD_Backlight_PIN, OUTPUT); digitalWrite(LCD_Backlight_PIN, LOW);
   LCD_Power(false);                                    // panel display-off + sleep-in
+  pw_stage(6);
   i2c_w(0x15, 0xA5, 0x03);                             // touch controller (CST816S) deep sleep; reset wakes it at next boot
   pw_codecs_down();                                    // ES8311 + ES7210 power-down
   pinMode(9, OUTPUT); digitalWrite(9, LOW);            // speaker amp off
-  SD_MMC.end();                                        // release the card (it cannot be powered off: no switch on the board); v57: whatever the recorder thinks, music may have mounted it
-  if (i2c_ack(0x6B)) i2c_w(0x6B, 0x08, 0x00);   // v57: IMU (QMI8658) sensors off, in case anything left them running
+  if (i2c_ack(0x6B)) i2c_w(0x6B, 0x08, 0x00);          // v57: IMU (QMI8658) sensors off, in case anything left them running
+  pw_stage(7);
+  bool sd_free = !music_scanning() || pw_wait_scan(3000);
+  if (sd_free) SD_MMC.end();                           // release the card (it cannot be powered off); v64: never under a running library scan
+  pw_stage(8);
   Wire.end();                                          // v58: release SDA/SCL (2.2k pull-ups to 3V3): the pads go high-Z instead of being driven
-  WiFi.disconnect(false); WiFi.mode(WIFI_OFF);         // v57: radio stopped cleanly before the deep sleep
+  pw_stage(9);
+  if (net_ok) { WiFi.disconnect(false); WiFi.mode(WIFI_OFF); }   // v57: radio stopped cleanly; v64: only with net_task parked (deep sleep powers the radio down anyway)
+  Serial.printf("[power] net %s, sd %s\n", net_ok ? "parked" : "BUSY (radio left to deep sleep)", sd_free ? "released" : "BUSY (left mounted)");
+  pw_stage(10);
   pinMode(EXAMPLE_LCD_PIN_NUM_RST, OUTPUT); digitalWrite(EXAMPLE_LCD_PIN_NUM_RST, HIGH);
   pinMode(ESP_PANEL_LCD_SPI_IO_CS, OUTPUT); digitalWrite(ESP_PANEL_LCD_SPI_IO_CS, HIGH);
   for (gpio_num_t g : PW_HOLD_LOW) gpio_hold_en(g);    // keep backlight / amp off and the panel idle through deep sleep
   for (gpio_num_t g : PW_HOLD_HIGH) gpio_hold_en(g);
   if (pw_deep_extras()) {
-  for (gpio_num_t g : PW_HOLD2_HIGH) { pinMode(g, OUTPUT); digitalWrite(g, HIGH); gpio_hold_en(g); }   // v59
-  for (gpio_num_t g : PW_HOLD2_LOW) { pinMode(g, OUTPUT); digitalWrite(g, LOW); gpio_hold_en(g); }
-  { const int lo[] = {38, 47, 48}; for (int g : lo) { pinMode(g, OUTPUT); digitalWrite(g, LOW); } }   // I2S LRCK / DOUT / BCK low (held by the deep-sleep hold below)
-  for (gpio_num_t g : PW_ISO) rtc_gpio_isolate(g);
-  esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_OFF);   // v59: flash + PSRAM supply (VDD_SPI) off; ROM powers it again on wake (a reboot)
+    pw_stage(11);
+    for (gpio_num_t g : PW_HOLD2_HIGH) { pw_out(g, 1); gpio_hold_en(g); }   // v59
+    for (gpio_num_t g : PW_HOLD2_LOW) { pw_out(g, 0); gpio_hold_en(g); }
+    { const gpio_num_t lo[] = {GPIO_NUM_38, GPIO_NUM_47, GPIO_NUM_48}; for (gpio_num_t g : lo) pw_out(g, 0); }   // I2S LRCK / DOUT / BCK low (held by the deep-sleep hold below)
+    for (gpio_num_t g : PW_ISO) { gpio_set_intr_type(g, GPIO_INTR_DISABLE); gpio_intr_disable(g); rtc_gpio_isolate(g); }
   }
+  pw_stage(12);
   gpio_deep_sleep_hold_en();
   // 4. wake on BOOT (GPIO0, pulled up on the board, low when pressed)
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   esp_sleep_enable_ext1_wakeup_io(1ULL << PW_PIN_BOOT, ESP_EXT1_WAKEUP_ANY_LOW);
   rtc_gpio_pullup_en((gpio_num_t)PW_PIN_BOOT); rtc_gpio_pulldown_dis((gpio_num_t)PW_PIN_BOOT);   // after the enable call (it resets the pad)
   Serial.flush();
+  pw_stage(13);
   esp_deep_sleep_start();
   for (;;) delay(1000);
 }
