@@ -227,7 +227,6 @@ static bool ps_light_sleep() {
   gpio_num_t ti = (gpio_num_t)CST816_INT_PIN;
   esp_sleep_enable_timer_wakeup((uint64_t)ls_slice_ms(now, sb_off_t, g_slp_ms) * 1000ULL);   // v61: up to 8 s (was 2 s)
   gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
-  esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);   // v62: BOOT also via EXT0 (RTC domain, like the deep-sleep EXT1 wake that is proven on the puck)
   // v60 fix: the touch driver's FALLING ISR stays enabled; gpio_wakeup_enable switches the pin to a LOW-LEVEL interrupt, so a finger still down after
   // the wake re-fired the ISR non-stop until the type was restored (CPU stuck in the ISR -> interrupt watchdog reset). Mask it while armed for wake.
   if (tap) { gpio_intr_disable(ti); gpio_wakeup_enable(ti, GPIO_INTR_LOW_LEVEL); }
@@ -238,11 +237,15 @@ static bool ps_light_sleep() {
   esp_light_sleep_start();
   uint32_t t1 = millis(); ps_ls_n++; ps_ls_ms += t1 - t0;
   gpio_hold_dis((gpio_num_t)LCD_Backlight_PIN); gpio_hold_dis(GPIO_NUM_9);
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER); esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
   gpio_wakeup_disable(GPIO_NUM_0);
-  rtc_gpio_deinit(GPIO_NUM_0); pinMode(0, INPUT_PULLUP);   // v62: EXT0 switched the pad to the RTC mux: back to a plain digital input before reading it
+  // v63 ROOT CAUSE of "BOOT press restarts the puck" (v62): gpio_wakeup_enable() leaves GPIO0's interrupt type at LOW_LEVEL and gpio_wakeup_disable()
+  // does not reset it; v62 then called pinMode(0), and Arduino's pinMode re-applies the pin's current interrupt type through gpio_config(), which
+  // ENABLES the interrupt for any type != DISABLE. With no handler on GPIO0, pressing BOOT (pin low) re-fired the level interrupt forever ->
+  // interrupt watchdog reset. Fix: type back to DISABLE and the interrupt masked after every wake; never pinMode(0) with a level type left.
+  gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_DISABLE); gpio_intr_disable(GPIO_NUM_0);
   esp_sleep_wakeup_cause_t wc = esp_sleep_get_wakeup_cause();
-  LsWake wk = ls_wake_kind(wc == ESP_SLEEP_WAKEUP_GPIO, wc == ESP_SLEEP_WAKEUP_EXT0, tap, digitalRead(0) == LOW);
+  LsWake wk = ls_wake_kind(wc == ESP_SLEEP_WAKEUP_GPIO, false, tap, digitalRead(0) == LOW);
   bool gpio = wk.any, boot = wk.boot, by_tap = wk.tap;
   if (boot) ps_wk_boot++; else if (by_tap) ps_wk_tap++; else ps_wk_tmr++;
   if (wk.press && !sb_raw && !sb_level) { sb_armed = true; sb_pend = true; sb_rel_t = millis(); Serial.println("[button] BOOT press seen by the wake (already released)"); }

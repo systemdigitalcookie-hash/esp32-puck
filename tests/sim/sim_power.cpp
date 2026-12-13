@@ -66,6 +66,10 @@ int main(int argc, char **argv) {
     w = ls_wake_kind(true, false, false, false); EXPECT(!w.boot && !w.tap && w.any, "GPIO wake, nothing armed: neither (no phantom press)");
     w = ls_wake_kind(false, false, true, false); EXPECT(!w.any && !w.boot && !w.tap && !w.press, "timer wake: nothing");
     w = ls_wake_kind(false, false, false, true); EXPECT(!w.boot && !w.press, "timer wake with BOOT held: left to the state machine (it polls the pin)"); }
+  // v63: Settings > Battery "Sleep" button (replaces "Auto"): 104x40 at TOP_MID +58 / y 186, ext. click 4 -> every hit-area corner inside the 150 px circle, >= 44 px
+  { int w = 104 + 8, h = 40 + 8, x0 = 180 + (58) - 52 - 4, y0 = 186 - 4; bool in = true;
+    for (int cx = 0; cx < 2; cx++) for (int cy = 0; cy < 2; cy++) { int x = x0 + cx * w - 180, y = y0 + cy * h - 180; if (x * x + y * y > 150 * 150) in = false; }
+    EXPECT(in && w >= 44 && h >= 44, "Sleep button hit area inside the safe circle, >= 44 px"); }
   // 4. idle power-off timing
   { uint32_t H = 3600000; EXPECT(!poff_due(H, H - 1, 0, true, false, false, false, false, false, false), "59:59 idle: not yet");
     EXPECT(poff_due(H, H, 0, true, false, false, false, false, false, false), "1 h idle: power off");

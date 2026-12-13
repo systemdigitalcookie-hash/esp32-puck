@@ -208,7 +208,7 @@ static void psx_open_cb(lv_event_t *e) { sub_close(); sub_open(SET_PSX); }   // 
 static void psx_cb(lv_event_t *e) { ps_toggle_psx(1 << (int)(intptr_t)lv_event_get_user_data(e)); psx_update(ps_psx_get()); }
 static void ps_saver_cb(lv_event_t *e) { ps_toggle_saver(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), ps_saver_text()); }
 static void ps_poff_cb(lv_event_t *e) { ps_cycle_poff(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), ps_poff_text()); }
-static void pw_auto_cb(lv_event_t *e) { pw_cycle_auto(); lv_label_set_text((lv_obj_t *)lv_event_get_user_data(e), pw_auto_text()); }
+static void pw_sleep_btn_cb(lv_event_t *e) { pw_request_sleep("Sleep button"); }   // v63: deep sleep now ("Sleeping - press BOOT to wake")
 // ---------- Date & time (v20): +/- pickers, written to the system clock and the RTC chip ----------
 static int cs_f[5];                 // 0 day, 1 month, 2 year, 3 hour, 4 minute
 static lv_obj_t *cs_lbl[5];
@@ -405,7 +405,7 @@ static void sub_open(int kind) {
     case SET_BATTERY:   // v44: 3 rows + 2x2 buttons, all inside the 150 px safe circle (buttons 104x40 + 4 px ext. click area = 112x48 hit area)
       kv_row(0, "Level"); kv_row(1, "Current"); kv_row(2, "State");
       { lv_obj_t *t = ui_btn(sub, 104, 40, "Power lab", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, -58, 186); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, plab_open_cb, LV_EVENT_CLICKED, NULL); }   // v58: was "Sleep now" (BOOT held 3 s still sleeps)
-      { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, pw_auto_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 186); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, pw_auto_cb, LV_EVENT_CLICKED, l); }
+      { lv_obj_t *t = ui_btn(sub, 104, 40, LV_SYMBOL_POWER " Sleep", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 186); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, pw_sleep_btn_cb, LV_EVENT_CLICKED, NULL); }   // v63: was "Auto: 30 s" (screen-off deep sleep removed)
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, ps_saver_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, -58, 234); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, ps_saver_cb, LV_EVENT_SHORT_CLICKED, l); lv_obj_add_event_cb(t, psx_open_cb, LV_EVENT_LONG_PRESSED, NULL); }   // v60: long-press = details
       { lv_obj_t *l = NULL; lv_obj_t *t = ui_btn(sub, 104, 40, ps_poff_text(), &l); lv_obj_align(t, LV_ALIGN_TOP_MID, 58, 234); lv_obj_set_ext_click_area(t, 4); lv_obj_add_event_cb(t, ps_poff_cb, LV_EVENT_CLICKED, l); }   // v57: idle power-off (the screen timeout stays in Settings > Display)
       sub_hint = ui_label(sub, &lv_font_montserrat_12, C_GREY, 200, g_bat_prof); lv_obj_align(sub_hint, LV_ALIGN_TOP_MID, 0, 281);
@@ -417,9 +417,9 @@ static void sub_open(int kind) {
       psx_build(sub, ps_psx_get(), ps_master_on(), psx_cb);
       break;
     case SET_ABOUT:
-      kv_row(0, "Firmware"); kv_row(1, "Built"); kv_row(2, "Device"); kv_row(3, "Wi-Fi signal");
+      kv_row(0, "Firmware"); kv_row(1, "Last restart"); kv_row(2, "Device"); kv_row(3, "Wi-Fi signal");   // v63: "Built" -> why the puck last (re)started
       snprintf(b, sizeof b, "v%d", FW_VERSION); lv_label_set_text(sub_val[0], b);
-      lv_label_set_text(sub_val[1], __DATE__);
+      lv_label_set_text(sub_val[1], g_rst_short);   // v63 (power.h rr_boot)
       { String m = WiFi.macAddress(); m.replace(":", ""); lv_label_set_text(sub_val[2], m.c_str()); }
       { lv_obj_t *t = ui_btn(sub, 150, 36, "Check update", NULL); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 212); lv_obj_add_event_cb(t, btn_cb, LV_EVENT_CLICKED, NULL); }
       ota_lbl = ui_label(sub, &lv_font_montserrat_12, C_GREY, 220, status_txt);   // wraps to 3 lines: progress %, or the real error + RSSI + free RAM

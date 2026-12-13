@@ -88,7 +88,7 @@ static void plab_apply(int i) {
 }
 static void plab_finish(bool aborted) {
   plab_on = false; pl_state = PL_DONE;
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); gpio_wakeup_disable(GPIO_NUM_0);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); gpio_wakeup_disable(GPIO_NUM_0); gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_DISABLE); gpio_intr_disable(GPIO_NUM_0);   // v63
   if (sb_off) sb_screen(true);
   Set_Backlight_Pos(g_bright);
   if (WiFi.getMode() == WIFI_OFF && pl_wifi_was) { WiFi.mode(WIFI_STA); wn_kick = true; }

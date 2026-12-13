@@ -357,6 +357,7 @@ static void boot_splash(const char *l1, const char *l2) {
 }
 void setup() {
   pw_boot();   // v19: release the pins the last deep sleep held (backlight etc.)
+  rr_boot();   // v63: reset reason + uptime before it (RTC memory), toast + Settings > About "Last restart"
   Serial.begin(115200);
   rec_reserve_buffers();   // v32: recorder SD write block, before Wi-Fi / LVGL / audio fragment internal RAM (never freed)
   rec_sd_early_mount();    // v41: back to the v36 position (first thing, before Wi-Fi / display / LVGL): v37 moved it after them and the card then failed its write test
@@ -382,6 +383,7 @@ void setup() {
   el_boot();   // v58: energy log (adds the deep sleep that just ended)
   { bool bo = esp_reset_reason() == ESP_RST_BROWNOUT;   // v61: flat battery at boot -> straight back to deep sleep (no Wi-Fi start, no brownout loop)
     if (lowbat_boot(g_bat.ok, g_bat.present, g_bat.charging, g_bat.usb, g_bat.mv_oc, PW_LOW_MV, bo)) pw_sleep_now(bo ? "brownout, battery low" : "battery low at boot", true, "Battery low - charge me"); }
+  if (g_rst_show) ui_toast(g_rst_toast, g_rst_is_bad ? 0xD0453B : 0x444444);   // v63
   xTaskCreate(net_task, "net", 16384, NULL, 1, NULL);
 }
 
@@ -391,6 +393,7 @@ void loop() {
   static uint32_t last_ui = 0, last_slow = 0, last_tk = 0;
   if (plab_on && digitalRead(0) == LOW) { plab_abort(); sb_armed = false; }   // v58: BOOT stops the power lab (the press is swallowed)
   plab_tick();
+  rr_tick();   // v63
   sb_poll();   // v18 screen button
   uint32_t now = millis();
   int sx = lv_obj_get_scroll_x(tv);

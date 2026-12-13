@@ -51,7 +51,7 @@ static void sb_screen(bool on) {
     Serial.println("[button] screen on");
   }
 }
-static void sb_init() { pinMode(SB_PIN, INPUT_PULLUP); }
+static void sb_init() { gpio_set_intr_type((gpio_num_t)SB_PIN, GPIO_INTR_DISABLE); gpio_intr_disable((gpio_num_t)SB_PIN); pinMode(SB_PIN, INPUT_PULLUP); }   // v63: never re-enable a leftover level interrupt on BOOT
 static void sb_poll() {
   uint32_t now = millis();
   if (sb_off && sb_tapwake && Touch_interrupts && now - sb_off_t > 500) {   // v44: tap to wake (touch INT fired while the screen is off)

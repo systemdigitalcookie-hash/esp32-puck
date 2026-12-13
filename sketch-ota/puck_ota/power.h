@@ -26,6 +26,44 @@
 #include "esp_sleep.h"
 #include "soc/usb_serial_jtag_reg.h"
 #include "SD_MMC.h"
+#include "esp_system.h"
+
+// ---------- v63: why did the puck (re)start? ----------
+// esp_reset_reason() + wake cause + the uptime before the reset (RTC memory survives crashes, watchdog and deep sleep). Shown as a toast after boot and in
+// Settings > About "Last restart"; the last problem reset (crash/watchdog/brownout) is kept in NVS.
+RTC_NOINIT_ATTR static uint32_t rr_magic, rr_up_s;
+static char g_rst_short[40] = "", g_rst_toast[64] = "", g_rst_bad[48] = "";
+static bool g_rst_is_bad = false, g_rst_show = false;
+static void rr_boot() {
+  esp_reset_reason_t r = esp_reset_reason(); esp_sleep_wakeup_cause_t w = esp_sleep_get_wakeup_cause();
+  uint32_t up = rr_magic == 0x5EB0071Fu ? rr_up_s : 0; rr_magic = 0x5EB0071Fu; rr_up_s = 0;
+  const char *t; bool bad = false, show = true;
+  switch (r) {
+    case ESP_RST_POWERON: t = "Power on"; show = false; break;
+    case ESP_RST_SW: t = "Restart (update)"; break;
+    case ESP_RST_PANIC: t = "Crash"; bad = true; break;
+    case ESP_RST_INT_WDT: t = "Watchdog (int)"; bad = true; break;
+    case ESP_RST_TASK_WDT: case ESP_RST_WDT: t = "Watchdog (task)"; bad = true; break;
+    case ESP_RST_BROWNOUT: t = "Brownout"; bad = true; break;
+    case ESP_RST_DEEPSLEEP: t = (w == ESP_SLEEP_WAKEUP_EXT1 || w == ESP_SLEEP_WAKEUP_EXT0) ? "BOOT wake" : "Deep-sleep wake"; break;
+    case ESP_RST_USB: t = "USB reset"; break;
+    case ESP_RST_EXT: t = "Reset pin"; break;
+    default: t = "Restart (other)"; break;
+  }
+  if (up) snprintf(g_rst_short, sizeof g_rst_short, "%s, %luh%02lum up", t, (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60));
+  else snprintf(g_rst_short, sizeof g_rst_short, "%s", t);
+  if (r == ESP_RST_DEEPSLEEP) snprintf(g_rst_toast, sizeof g_rst_toast, "Woke: BOOT (deep sleep)");
+  else if (bad) snprintf(g_rst_toast, sizeof g_rst_toast, "Restarted: %s", t);
+  else snprintf(g_rst_toast, sizeof g_rst_toast, "%s", t);
+  g_rst_is_bad = bad; g_rst_show = show;
+  Preferences p;
+  if (p.begin("rst", false)) {
+    if (bad) { p.putString("bad", g_rst_short); p.putInt("n", p.getInt("n", 0) + 1); }
+    String b = p.getString("bad", ""); snprintf(g_rst_bad, sizeof g_rst_bad, "%s", b.c_str()); p.end();
+  }
+  Serial.printf("[boot] reset reason %d, wake cause %d, up %lus before: %s | last problem: %s\n", (int)r, (int)w, (unsigned long)up, g_rst_short, g_rst_bad[0] ? g_rst_bad : "none");
+}
+static void rr_tick() { static uint32_t t = 0; uint32_t now = millis(); if (now - t >= 5000) { t = now; rr_up_s = now / 1000; } }
 
 #define BQ_ADDR          0x55
 #define BAT_DESIGN_MAH   500
@@ -234,7 +272,9 @@ static void bat_icon_text(char *o, size_t n) {   // small status indicator: symb
 
 // ---------- sleep settings ----------
 static uint32_t g_slp_ms = 30000;   // auto deep sleep after the screen has been off this long; 0 = never
-static void pw_load() { Preferences p; if (p.begin("puck", true)) { g_slp_ms = (uint32_t)p.getInt("slp", 30000); p.end(); } }
+// v63: no deep sleep 30 s after the screen goes off any more (every BOOT press was a reboot, felt like "restart"). The screen-off state stays awake / in
+// light sleep with instant wake; deep sleep only from the idle power-off (Settings > Battery, 1 h default), BOOT held 3 s or the Sleep button.
+static void pw_load() { g_slp_ms = 0; }
 static void pw_cycle_auto() {   // 30 s -> 5 min -> never
   g_slp_ms = g_slp_ms == 30000 ? 300000 : (g_slp_ms == 300000 ? 0 : 30000);
   Preferences p; if (p.begin("puck", false)) { p.putInt("slp", (int)g_slp_ms); p.end(); }
@@ -292,7 +332,7 @@ static void pw_overlay(const char *l1, const char *l2) {
 }
 
 // Full shutdown of everything the code controls, then deep sleep. Never returns.
-static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Press BOOT to wake") {
+static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Press BOOT to wake\nHold PWR = full power-off") {
   Serial.printf("[power] deep sleep (%s)\n", why);
   pw_before_sleep();                                   // games / voice (sketch)
   // 1. a recording in progress is stopped and finalised first (WAV header + file closed), playback stopped
@@ -305,6 +345,7 @@ static void pw_sleep_now(const char *why, bool screen_on, const char *msg2 = "Pr
   // 2. message while the light is still on, at least 1.2 s, and wait for BOOT to be let go (it is the wake pin)
   if (screen_on) pw_overlay("Sleeping", msg2);
   uint32_t t0 = millis();
+  gpio_set_intr_type((gpio_num_t)PW_PIN_BOOT, GPIO_INTR_DISABLE); gpio_intr_disable((gpio_num_t)PW_PIN_BOOT);   // v63: a LOW_LEVEL type left by a light-sleep wake + pinMode = ISR storm -> watchdog reset while BOOT is held
   pinMode(PW_PIN_BOOT, INPUT_PULLUP);
   uint32_t up = 0;
   for (;;) {

@@ -67,3 +67,13 @@
 - ls_wake_kind(): an EXT0/BOOT wake whose press is already over becomes a synthesized short press (sb_pend), so a quick BOOT tap always toggles the screen.
 - Light-sleep slices back to 2 s (v61 8 s) as a fallback poll. pw_busy() includes a BOOT press in progress (no screen-off-timer deep sleep mid-press).
 - ps_touch_set(TP_NORMAL) reads DisAutoSleep back and retries once (an auto-sleeping CST816 would lose polled taps). [pwr] log: ls wakes boot/tap/timer.
+
+## v63 BOOT restart fix + no screen-off deep sleep + reset-reason readout
+- ROOT CAUSE (v62 "BOOT press restarts"): gpio_wakeup_enable(GPIO0, LOW_LEVEL) leaves the pin's interrupt type at LOW_LEVEL (gpio_wakeup_disable does not reset it);
+  Arduino pinMode() passes the current type to gpio_config(), which ENABLES the interrupt for any type != DISABLE. v62 called pinMode(0) after every light-sleep
+  wake -> pressing BOOT re-fired an unhandled level interrupt forever -> interrupt watchdog reset. Same trap in pw_sleep_now (BOOT held 3 s) since v59.
+  Rule: reset GPIO0 to GPIO_INTR_DISABLE + gpio_intr_disable before any pinMode(0); "python3 tests/lint_boot_pin.py" enforces it (it flags v62).
+- EXT0 on BOOT removed. Light sleep keeps the IDF-documented BOOT GPIO wake (examples/system/light_sleep gpio_wakeup.c uses BOOT_BUTTON_NUM = GPIO0).
+- No deep sleep 30 s after screen-off (pw_load: g_slp_ms = 0): deep sleep only via idle power-off (1 h default), BOOT 3 s, or Settings > Battery "Sleep" (replaces "Auto").
+- power.h rr_boot(): reset reason + wake cause + uptime before (RTC_NOINIT) -> boot toast and Settings > About "Last restart"; last crash/watchdog/brownout in NVS "rst".
+
